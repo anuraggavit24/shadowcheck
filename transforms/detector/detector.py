@@ -78,6 +78,9 @@ SUSPICION_HOLD_S = 60      # freeze heading correction this long after any suspi
 SEED_STRAIGHT_N = 3        # trusted heading is seeded from GPS only after this many straight fixes:
 SEED_MAX_YAW_DPS = 1.5     #   GPS heading lags in a turn, and a seed taken mid-turn is several
 SEED_MAX_HDG_STEP = 2.0    #   degrees off, which dead reckoning turns into ~100 m within two minutes
+RESYNC_GAIN = 0.2          # per second: on winding roads (no straight stretch) converge on GPS heading
+RESYNC_OK_DEG = 3.0        #   until it agrees within this ...
+RESYNC_OK_N = 10           #   ... for this many consecutive fixes
 
 DR_WINDOW_S = 120          # dead-reckoning window
 DR_MIN_SPAN_S = 60         # need at least this much history to evaluate
@@ -85,6 +88,11 @@ WARMUP_S = 60              # history needed before full confidence
 CLEAR_AFTER_S = 20         # label clears after this long without evidence
 REEMIT_EVERY_S = 15        # active alerts are re-published at most this often
 DEDUP_CAPACITY = 100_000
+TS_MAX_MS = 10 ** 14       # device timestamps are epoch milliseconds
+# store-and-forward: after a coverage gap the unit uploads its buffer in a burst. Those
+# messages are late, not wrong: judge them on the device's own clock until the backlog drains.
+LATE_MS = 3000             # this far behind the learned clock offset = late delivery
+LONG_GAP_S = 5.0           # no usable data this long: heading integration is lost, re-seed
 ODO_BACKWARDS_KM = 0.05    # odometer running backwards by more than this = device reset / swap
 
 
@@ -116,7 +124,11 @@ def load_towers(path):
 # ---------------------------------------------------------------- validation
 
 def _num(x, lo=None, hi=None):
-    if isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x):
+    if isinstance(x, bool) or not isinstance(x, (int, float)):
+        return False
+    if isinstance(x, int) and abs(x) > 10 ** 15:     # float(10**400) would raise
+        return False
+    if not math.isfinite(x):
         return False
     if lo is not None and x < lo:
         return False
@@ -131,9 +143,22 @@ def validate(msg):
     ts = msg.get("ts")
     if not (isinstance(ts, int) and not isinstance(ts, bool)):
         p.append("ts_missing_or_not_int")
+    elif not 0 < ts < TS_MAX_MS:
+        p.append("ts_out_of_range")
+    if "msg_id" in msg and not isinstance(msg["msg_id"], str):
+        p.append("msg_id_invalid")
+    seq = msg.get("seq")
+    if seq is not None and (not _num(seq, 0) or isinstance(seq, float)):
+        p.append("seq_invalid")
+    cell = msg.get("cell")
+    if cell is not None and (not isinstance(cell, dict) or
+                             ("tower_id" in cell and not isinstance(cell["tower_id"], str))):
+        p.append("cell_invalid")
     gps = msg.get("gps")
     if not isinstance(gps, dict):
         p.append("gps_missing")
+    elif not isinstance(gps.get("fix"), bool):
+        p.append("gps_fix_invalid")
     elif gps.get("fix") is True:
         if not _num(gps.get("lat"), -90, 90) or not _num(gps.get("lon"), -180, 180):
             p.append("gps_position_invalid")
@@ -178,6 +203,7 @@ class VehicleState:
         self.psi_resync = False           # re-anchor trusted heading from GPS after a data gap
         self.fixes_since_gap = 0          # GPS heading is only fresh after a few consecutive fixes
         self.straight_n = 0               # consecutive straight-driving fixes (heading seed gate)
+        self.resync_ok = 0
         self.prev_gps_heading = None
         self.dt = 1.0
         self.last_dpsi = 0.0
@@ -208,6 +234,10 @@ class VehicleState:
         self.active = {}                  # label -> episode dict
         self.last_signals = {}
         self.last_seq = None              # per-vehicle message counter (Kafka key = vehicle_id keeps order)
+        self.catching_up = False          # draining a store-and-forward backlog
+        self.last_lag_ms = 0.0
+        self.last_arrival = None
+        self.late = False
         self.last_odo_km = None
 
 
@@ -221,10 +251,23 @@ class Detector:
         self.vehicles = {}
         self.seen = OrderedDict()
         self.stats = {"in": 0, "telemetry": 0, "duplicates": 0, "invalid": 0,
-                      "alerts": 0, "forwarded": 0, "ignored": 0, "resets": 0}
+                      "alerts": 0, "forwarded": 0, "ignored": 0, "resets": 0,
+                      "errors": 0, "late": 0}
 
     # -- public -------------------------------------------------------------
     def process(self, msg, now):
+        """Never raises: one bad message must not stop the service."""
+        try:
+            return self._process(msg, now)
+        except Exception as exc:                      # noqa: BLE001 - last line of defence
+            self.stats["errors"] += 1
+            n = self.stats["errors"]
+            if n <= 5 or n % 100 == 0:
+                vid = msg.get("vehicle_id") if isinstance(msg, dict) else None
+                self.log(f"[detector] error #{n} on message from {vid!r}: {type(exc).__name__}: {exc}")
+            return []
+
+    def _process(self, msg, now):
         self.stats["in"] += 1
         if not isinstance(msg, dict):
             self.stats["ignored"] += 1
@@ -251,7 +294,7 @@ class Detector:
 
         out = []
         mid = msg.get("msg_id")
-        if mid is not None:
+        if isinstance(mid, str):
             if mid in self.seen:
                 self.stats["duplicates"] += 1
                 out += self._decide(st, now, {"duplicate_msg_id": 1.0}, dq=True, msg=msg)
@@ -271,6 +314,7 @@ class Detector:
         if _num(can.get("odometer_km"), 0):
             st.last_odo_km = float(can["odometer_km"])
 
+        now = self._effective_now(st, msg, now)       # late (buffered) messages run on device time
         self._advance(st, msg, now)                   # time step + IMU heading, even for bad messages
         problems = validate(msg)
         if problems:
@@ -287,6 +331,37 @@ class Detector:
         out += self._decide(st, now, signals, dq=False, msg=msg)
         out.append(self._vehicle_state(st, msg, now, signals))
         return out
+
+    # -- late delivery --------------------------------------------------------
+    def _effective_now(self, st, msg, now):
+        """A message that arrives late because the unit was buffering (coverage gap) is checked
+        at the time it was recorded, using the learned device-to-server clock offset, and is not
+        used to judge the clock. Late means: well behind the offset AND either arriving after a
+        silence or in a burst that is draining (lag falling fast). A spoofed clock that is
+        simply behind keeps a constant lag at a normal arrival rate, so it is still flagged."""
+        arrival_gap = (now - st.last_arrival) if st.last_arrival is not None else None
+        st.last_arrival = now
+        st.late = False
+        ts = msg.get("ts")
+        if st.clock_base is None or not _num(ts, 1, TS_MAX_MS) or isinstance(ts, float):
+            st.catching_up = False
+            return now
+        lag = now * 1000.0 - (ts - st.clock_base)
+        prev_lag, st.last_lag_ms = st.last_lag_ms, lag
+        if lag > LATE_MS:
+            after_silence = arrival_gap is not None and arrival_gap * 1000.0 >= lag - 2000.0
+            draining = st.catching_up and lag < prev_lag - 200.0
+            burst = arrival_gap is not None and arrival_gap < 0.3 and lag < prev_lag - 200.0
+            if after_silence or draining or burst:
+                st.catching_up = True
+                st.late = True
+                self.stats["late"] += 1
+                eff = (ts - st.clock_base) / 1000.0
+                if st.last_now is not None:
+                    eff = max(eff, st.last_now + 0.05)    # never run time backwards
+                return eff
+        st.catching_up = False                         # on time (or a clock that is simply off)
+        return now
 
     # -- device reset ---------------------------------------------------------
     @staticmethod
@@ -425,6 +500,16 @@ class Detector:
                 st.psi_resync = False
                 st.hist.clear()           # history so far used the unconfirmed heading
                 st.dr_flags.clear()
+            elif st.psi is not None and moving:
+                # winding road: no straight stretch to seed from, so pull towards GPS quickly
+                err = ((gps_heading - st.psi + 540.0) % 360.0) - 180.0
+                st.psi = (st.psi + min(1.0, RESYNC_GAIN * dt) * err) % 360.0
+                st.resync_ok = st.resync_ok + 1 if abs(err) < RESYNC_OK_DEG else 0
+                if st.resync_ok >= RESYNC_OK_N:
+                    st.psi_resync = False
+                    st.resync_ok = 0
+                    st.hist.clear()
+                    st.dr_flags.clear()
         else:
             if moving and now >= st.suspicious_until:
                 err = ((gps_heading - st.psi + 540.0) % 360.0) - 180.0
@@ -440,7 +525,7 @@ class Detector:
                 st.recover_until = now + 15
 
         # 4. dead reckoning: odometer distance + trusted heading vs GPS track
-        if st.psi is not None:
+        if st.psi is not None and not st.psi_resync:  # no dead reckoning on an unconfirmed heading
             st.hist.append((now, lat, lon, odo_m, st.psi, dpsi))
         while st.hist and now - st.hist[0][0] > DR_WINDOW_S:
             st.hist.popleft()
@@ -500,7 +585,8 @@ class Detector:
 
         # 6. serving cell tower vs reported position
         cell = msg.get("cell") if isinstance(msg.get("cell"), dict) else {}
-        tower = self.towers.get(cell.get("tower_id"))
+        tid = cell.get("tower_id")
+        tower = self.towers.get(tid) if isinstance(tid, str) else None
         st.last_signals["tower_known"] = tower is not None
         if tower:
             tlat, tlon, trange = tower
@@ -562,15 +648,27 @@ class Detector:
         # time step: prefer the vehicle's own timestamps (Kafka delivers in bursts, so arrival
         # gaps jitter); fall back to arrival time when the device clock looks wrong
         dt_recv = (now - st.last_now) if st.last_now is not None else 1.0
+        if dt_recv > LONG_GAP_S:                       # no data for a while: integration lost
+            st.psi_resync = True
+            st.fixes_since_gap = 0
+            st.straight_n = 0
+            st.hist.clear()
+            st.dr_flags.clear()
+            st.prev_fix = None
+            st.stop_fixes = []
+            st.creep_n = 0
+            st.sprt = 0.0
         ts = msg.get("ts")
         dt = dt_recv
-        if isinstance(ts, int) and not isinstance(ts, bool):
+        if isinstance(ts, int) and not isinstance(ts, bool) and 0 < ts < TS_MAX_MS:
             if st.last_ts_adv is not None:
                 dt_ts = (ts - st.last_ts_adv) / 1000.0
-                if 0.0 < dt_ts < 10.0 and abs(dt_ts - dt_recv) < 3.0:
+                # bursts only compress arrival gaps; a device step that is longer than the
+                # arrival gap (or agrees with it) is the better measure of elapsed time
+                if 0.0 < dt_ts < 10.0 and (abs(dt_ts - dt_recv) < 3.0 or dt_recv < dt_ts):
                     dt = dt_ts
             st.last_ts_adv = ts
-        st.dt = min(max(dt, 0.05), 10.0)
+        st.dt = min(max(dt, 0.05), LONG_GAP_S)
         st.last_now = now
         imu = msg.get("imu") if isinstance(msg.get("imu"), dict) else {}
         yaw = imu.get("yaw_rate_dps")
@@ -627,12 +725,17 @@ class Detector:
         return residual, tol
 
     def _check_clock(self, st, ts, now, warm, sig):
+        backwards = st.last_ts is not None and ts < st.last_ts - 500
+        st.last_ts = ts
+        if st.late:                                    # recorded earlier, delivered now: can't judge
+            st.clock_flags.append(backwards and warm)
+            if sum(st.clock_flags) >= 3:
+                sig["clock_anomaly"] = 0.6
+            return
         offset = ts - now * 1000.0
         if st.clock_base is None:
             st.clock_base = offset
         dev = offset - st.clock_base
-        backwards = st.last_ts is not None and ts < st.last_ts - 500
-        st.last_ts = ts
         flag = (abs(dev) > 2000 or backwards) and warm
         st.clock_flags.append(flag)
         if not flag:

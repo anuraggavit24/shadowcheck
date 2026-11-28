@@ -10,8 +10,10 @@ Both expose the same async interface:
     await t.start()
     batch = await t.fetch()            -> list[Incoming]
     await t.publish(dest, key, bytes)  dest = "main" or "challenge"
-    await inc.ack()                    after everything derived from it is published
-    await t.flush(); await t.close()
+    remaining = await t.flush()        0 = everything published so far is confirmed delivered
+    t.delivery_errors                  count of outputs the broker finally rejected
+    await inc.ack()                    only after flush() confirmed the outputs derived from it
+    await t.close()
 """
 
 import asyncio
@@ -61,7 +63,9 @@ class KafkaTransport:
                                   "auto.offset.reset": env("OFFSET_RESET", "latest"),
                                   "enable.auto.commit": True,
                                   "enable.auto.offset.store": False})
-        self.producer = Producer({**base, "linger.ms": 20, "acks": "all"})
+        # retries are internal to the client; an output only fails after delivery.timeout.ms
+        self.producer = Producer({**base, "linger.ms": 20, "acks": "all",
+                                  "delivery.timeout.ms": int(env("DELIVERY_TIMEOUT_MS", "120000"))})
         self.delivery_errors = 0
         self.loop = None
 
@@ -101,12 +105,13 @@ class KafkaTransport:
                 self.producer.poll(0.2)
         self.producer.poll(0)
 
-    async def flush(self):
-        await self.loop.run_in_executor(None, self.producer.flush, 5)
+    async def flush(self, timeout=5.0):
+        """Wait for outstanding outputs; returns how many are still undelivered."""
+        return await self.loop.run_in_executor(None, self.producer.flush, timeout)
 
     async def close(self):
         await self.flush()
-        self.consumer.close()
+        self.consumer.close()          # commits only offsets stored after confirmed delivery
 
 
 # ---------------------------------------------------------------- nats
@@ -120,6 +125,7 @@ class NatsTransport:
         self.challenge_subject = env("CHALLENGE_SUBJECT") or self.out_subject
         self.consumer_name = env("CONSUMER_NAME", required=True)
         self.nc = self.js = self.sub = None
+        self.delivery_errors = 0
 
     def describe(self):
         return (f"nats {self.url} stream={self.stream} in={self.in_subject} "
@@ -153,10 +159,15 @@ class NatsTransport:
 
     async def publish(self, dest, key, data):
         subject = self.challenge_subject if dest == "challenge" else self.out_subject
-        await self.js.publish(subject, data)
+        try:
+            await self.js.publish(subject, data)       # waits for the JetStream ack
+        except Exception as exc:                       # noqa: BLE001
+            self.delivery_errors += 1
+            print(f"[nats] publish failed: {exc}", flush=True)
 
-    async def flush(self):
-        await self.nc.flush()
+    async def flush(self, timeout=5.0):
+        await self.nc.flush(timeout=timeout)
+        return 0
 
     async def close(self):
         if self.nc:
