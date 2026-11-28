@@ -1,0 +1,424 @@
+"""
+ShadowCheck dashboard bridge.
+
+Reads the detector's output topic (vehicle_state + alert messages) from Condense Kafka and pushes it
+to browsers over a WebSocket. Serves the dashboard page itself.
+
+- Kafka credentials stay on this server; the browser never sees them.
+- The WebSocket is read-only: anything a browser sends is ignored.
+- Every incoming message goes through normalize(). If the detector's field names differ from the
+  candidates listed there, that is the only place to change.
+
+Run locally:
+    pip install -r requirements.txt
+    set the KAFKA_* variables (see .env.example), then:
+    uvicorn bridge:app --host 0.0.0.0 --port 8080
+
+Try the UI without Kafka:
+    DEMO_FEED=1 uvicorn bridge:app --port 8080      (clearly labelled demo data)
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import math
+import os
+import random
+import threading
+import time
+import uuid
+from collections import deque
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any, Optional
+
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+log = logging.getLogger("shadowcheck.dashboard")
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+
+# ---------------------------------------------------------------- configuration
+# KAFKA_BOOTSTRAP_SERVERS is accepted too, so all three apps can share one set of variable names.
+KAFKA_BOOTSTRAP = os.environ.get("KAFKA_BOOTSTRAP") or os.environ.get("KAFKA_BOOTSTRAP_SERVERS", "")
+KAFKA_USERNAME = os.environ.get("KAFKA_USERNAME", "")
+KAFKA_PASSWORD = os.environ.get("KAFKA_PASSWORD", "")
+KAFKA_SECURITY_PROTOCOL = os.environ.get("KAFKA_SECURITY_PROTOCOL", "SASL_PLAINTEXT")
+KAFKA_SASL_MECHANISM = os.environ.get("KAFKA_SASL_MECHANISM", "SCRAM-SHA-512")
+KAFKA_CA_FILE = os.environ.get("KAFKA_CA_FILE", "")
+ALERTS_TOPIC = os.environ.get("ALERTS_TOPIC", "team-sentinel_shadowcheck-alerts")
+# Reads only new messages and never commits: the dashboard shows live state, not history.
+# Condense requires the team-sentinel_ prefix on consumer groups.
+GROUP_ID = os.environ.get("KAFKA_GROUP_ID") or f"team-sentinel_shadowcheck-dashboard-{uuid.uuid4().hex[:8]}"
+DEMO_FEED = os.environ.get("DEMO_FEED", "0") == "1"
+TRAIL_POINTS = int(os.environ.get("TRAIL_POINTS", "90"))
+RECENT_CLEARED = int(os.environ.get("RECENT_CLEARED", "30"))
+STATIC_DIR = Path(__file__).parent / "static"
+
+# ---------------------------------------------------------------- normalisation (the only place that knows field names)
+
+
+def _get(d: Any, path: str) -> Any:
+    cur = d
+    for part in path.split("."):
+        if not isinstance(cur, dict) or part not in cur:
+            return None
+        cur = cur[part]
+    return cur
+
+
+def first(d: dict, *paths: str) -> Any:
+    for p in paths:
+        v = _get(d, p)
+        if v is not None:
+            return v
+    return None
+
+
+def _num(v: Any) -> Optional[float]:
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return f if math.isfinite(f) else None
+
+
+def _reasons(v: Any) -> list[str]:
+    if v is None:
+        return []
+    if isinstance(v, str):
+        return [v]
+    out = []
+    if isinstance(v, dict):
+        v = list(v.keys())
+    for item in v if isinstance(v, list) else []:
+        if isinstance(item, str):
+            out.append(item)
+        elif isinstance(item, dict):
+            out.append(str(first(item, "code", "name", "reason", "check") or json.dumps(item)[:60]))
+    return out[:12]
+
+
+def kind_of(m: dict) -> str:
+    k = str(first(m, "type", "kind", "msg_type", "message_type", "event") or "").lower()
+    if "alert" in k:
+        return "alert"
+    if "state" in k:
+        return "state"
+    # No explicit type: a message with a position is a vehicle_state (even if it carries a confidence);
+    # one with reasons or an alert id and no position is an alert.
+    if first(m, "lat", "gps.lat", "position.lat", "pos.lat") is not None:
+        return "state"
+    return "alert" if ("reasons" in m or "alert_id" in m) else "state"
+
+
+def normalize(m: dict) -> Optional[dict]:
+    """Map one detector message to the dashboard's internal shape. Returns None if unusable."""
+    vid = first(m, "vehicle_id", "vehicle", "vid", "car_id", "device_id", "id")
+    if not isinstance(vid, (str, int)) or isinstance(vid, bool) or str(vid).strip() == "":
+        return None
+    vid = str(vid).strip()[:32]
+    ts = _num(first(m, "ts", "timestamp", "time", "server_ts", "event_ts")) or time.time()
+    if ts > 1e12:  # milliseconds
+        ts /= 1000.0
+
+    if kind_of(m) == "alert":
+        label = str(first(m, "label", "category", "classification", "alert_type") or "unknown")
+        first_ts = _num(first(m, "first_ts", "started_at", "first_seen", "start_ts")) or ts
+        return {
+            "kind": "alert",
+            "vehicle": vid,
+            # Without an id from the detector, one open alert per car and label: repeats update it
+            # instead of piling up as new alerts.
+            "alert_id": str(first(m, "alert_id", "incident_id", "uid") or f"{vid}:{label}"),
+            "label": label,
+            "state": str(first(m, "state", "status", "phase", "lifecycle") or "active").lower(),
+            "confidence": _num(first(m, "confidence", "conf", "score")),
+            "reasons": _reasons(first(m, "reasons", "evidence", "signals", "checks")),
+            "ttd_s": _num(first(m, "time_to_detect_s", "ttd_s", "detect_latency_s")),
+            "ts": ts,
+            "first_ts": first_ts,
+        }
+
+    return {
+        "kind": "state",
+        "vehicle": vid,
+        "lat": _num(first(m, "lat", "gps.lat", "position.lat", "pos.lat")),
+        "lon": _num(first(m, "lon", "lng", "gps.lon", "gps.lng", "position.lon", "pos.lon")),
+        "status": first(m, "status", "label", "classification", "health", "state"),
+        "degraded": bool(first(m, "gps_degraded", "degraded", "gps.degraded") or False),
+        "gps_speed": _num(first(m, "gps_speed_mps", "gps.speed_mps", "gps.speed", "speed_mps", "speed")),
+        "wheel_speed": _num(first(m, "wheel_speed_mps", "can.wheel_speed_mps", "can.wheel_speed", "wheel_speed")),
+        "road_dist_m": _num(first(m, "road_dist_m", "world.road_dist_m")),
+        "alt_dev_m": _num(first(m, "alt_dev_m", "world.alt_dev_m")),
+        "cn0": _num(first(m, "cn0_mean", "gps.cn0_mean", "gps.cn0", "signal.cn0", "cn0")),
+        "hdop": _num(first(m, "hdop", "gps.hdop")),
+        "sats": _num(first(m, "sats", "gps.sats", "gps.satellites", "satellites")),
+        "tower": first(m, "tower_id", "cell.tower_id", "cell.id"),
+        "osnma": first(m, "osnma_status", "gps.osnma_status", "osnma"),
+        "confidence": _num(first(m, "confidence", "conf", "trust")),
+        "ts": ts,
+    }
+
+
+# ---------------------------------------------------------------- live state
+
+
+class Hub:
+    def __init__(self) -> None:
+        self.vehicles: dict[str, dict] = {}
+        self.trails: dict[str, deque] = {}
+        self.active: dict[str, dict] = {}
+        self.cleared: deque = deque(maxlen=RECENT_CLEARED)
+        self.clients: set[WebSocket] = set()
+        self.queue: Optional[asyncio.Queue] = None
+        self.loop: Optional[asyncio.AbstractEventLoop] = None
+        self.last_msg = 0.0
+        self.received = 0
+        self.rejected = 0
+        self.kafka_status = "not started"
+
+    def snapshot(self) -> dict:
+        return {
+            "type": "snapshot",
+            "demo": DEMO_FEED,
+            "vehicles": list(self.vehicles.values()),
+            "trails": {k: list(v) for k, v in self.trails.items()},
+            "alerts": list(self.active.values()),
+            "cleared": list(self.cleared),
+        }
+
+    def apply(self, n: dict) -> Optional[dict]:
+        """Update state with one normalised message; return the delta to broadcast."""
+        self.last_msg = time.time()
+        self.received += 1
+        if n["kind"] == "state":
+            self.vehicles[n["vehicle"]] = n
+            if n["lat"] is not None and n["lon"] is not None:
+                trail = self.trails.setdefault(n["vehicle"], deque(maxlen=TRAIL_POINTS))
+                trail.append([round(n["lat"], 6), round(n["lon"], 6)])
+            return {"type": "state", "v": n}
+        # alert lifecycle: active / repeated keep it open, cleared closes it. Duplicates just overwrite.
+        aid = n["alert_id"]
+        if n["state"] in ("cleared", "resolved", "closed"):
+            self.active.pop(aid, None)
+            self.cleared.appendleft(n)
+        else:
+            prev = self.active.get(aid)
+            if prev and prev.get("first_ts"):
+                n["first_ts"] = min(prev["first_ts"], n["first_ts"])
+            self.active[aid] = n
+        return {"type": "alert", "a": n}
+
+    def push_threadsafe(self, raw: dict) -> None:
+        if self.loop and self.queue:
+            self.loop.call_soon_threadsafe(self.queue.put_nowait, raw)
+
+    async def broadcast(self, msg: dict) -> None:
+        if not self.clients:
+            return
+        data = json.dumps(msg, separators=(",", ":"))
+        dead = []
+        for ws in list(self.clients):
+            try:
+                await ws.send_text(data)
+            except Exception:  # noqa: BLE001 - client went away
+                dead.append(ws)
+        for ws in dead:
+            self.clients.discard(ws)
+
+
+hub = Hub()
+
+# ---------------------------------------------------------------- sources
+
+
+def kafka_thread(stop: threading.Event) -> None:
+    try:
+        from confluent_kafka import Consumer, KafkaError
+    except ImportError:
+        hub.kafka_status = "confluent-kafka not installed"
+        log.error(hub.kafka_status)
+        return
+    conf = {
+        "bootstrap.servers": KAFKA_BOOTSTRAP,
+        "group.id": GROUP_ID,
+        "auto.offset.reset": "latest",
+        "enable.auto.commit": False,
+        "security.protocol": KAFKA_SECURITY_PROTOCOL,
+    }
+    if "SASL" in KAFKA_SECURITY_PROTOCOL.upper():
+        conf.update({"sasl.mechanisms": KAFKA_SASL_MECHANISM, "sasl.username": KAFKA_USERNAME,
+                     "sasl.password": KAFKA_PASSWORD})
+    if KAFKA_CA_FILE:
+        conf["ssl.ca.location"] = KAFKA_CA_FILE
+
+    def on_error(err) -> None:  # broker unreachable, bad credentials, ...
+        hub.kafka_status = f"error: {err}"
+        log.warning("kafka: %s", err)
+
+    def on_assign(_consumer, partitions) -> None:
+        hub.kafka_status = f"connected ({len(partitions)} partition(s))"
+
+    conf["error_cb"] = on_error
+    consumer = Consumer(conf)
+    consumer.subscribe([ALERTS_TOPIC], on_assign=on_assign)
+    hub.kafka_status = "connecting"
+    log.info("reading %s as group %s", ALERTS_TOPIC, GROUP_ID)
+    try:
+        while not stop.is_set():
+            msg = consumer.poll(1.0)
+            if msg is None:
+                continue
+            if msg.error():
+                if msg.error().code() != KafkaError._PARTITION_EOF:
+                    hub.kafka_status = f"error: {msg.error()}"
+                    log.warning("kafka: %s", msg.error())
+                continue
+            if not hub.kafka_status.startswith("connected"):
+                hub.kafka_status = "connected"
+            try:
+                raw = json.loads(msg.value())
+            except (ValueError, TypeError):
+                hub.rejected += 1
+                continue
+            if isinstance(raw, dict):
+                hub.push_threadsafe(raw)
+            else:
+                hub.rejected += 1
+    finally:
+        consumer.close()
+
+
+def demo_thread(stop: threading.Event) -> None:
+    """Fake fleet for trying the UI without Kafka. Never use for the real demo."""
+    hub.kafka_status = "demo feed"
+    rnd = random.Random(7)
+    cars = [{"vid": f"V{i:02d}", "cx": 18.52 + rnd.uniform(-0.08, 0.08), "cy": 73.86 + rnd.uniform(-0.1, 0.1),
+             "r": rnd.uniform(0.01, 0.03), "a": rnd.uniform(0, 6.28), "w": rnd.uniform(0.002, 0.006)} for i in range(1, 25)]
+    script = {20: ("V07", "suspected_attack", ["wheels_stopped_gps_moving", "tower_mismatch"], 0.84),
+              35: ("V15", "sensor_fault", ["gps_frozen", "normal_signal"], 0.71)}
+    t = 0
+    while not stop.is_set():
+        t += 1
+        for c in cars:
+            c["a"] += c["w"]
+            lat, lon = c["cx"] + c["r"] * math.cos(c["a"]), c["cy"] + c["r"] * math.sin(c["a"])
+            hub.push_threadsafe({"type": "vehicle_state", "vehicle_id": c["vid"], "lat": lat, "lon": lon,
+                                 "gps": {"speed_mps": 11.0, "cn0_mean": 41.5, "hdop": 0.9, "sats": 11},
+                                 "can": {"wheel_speed_mps": 11.0}, "road_dist_m": 4.0, "alt_dev_m": 3.0,
+                                 "cell": {"tower_id": "T12"}, "osnma_status": "not_supported", "ts": time.time()})
+        cycle = t % 80
+        for start, (vid, label, reasons, conf) in script.items():
+            aid = f"demo-{vid}-{t // 80}"
+            if cycle == start:
+                hub.push_threadsafe({"type": "alert", "alert_id": aid, "vehicle_id": vid, "label": label,
+                                     "state": "active", "confidence": conf, "reasons": reasons,
+                                     "time_to_detect_s": 4, "ts": time.time()})
+            elif cycle == start + 25:
+                hub.push_threadsafe({"type": "alert", "alert_id": aid, "vehicle_id": vid, "label": label,
+                                     "state": "cleared", "confidence": conf, "reasons": reasons, "ts": time.time()})
+        stop.wait(1.0)
+
+
+# ---------------------------------------------------------------- app
+
+_stop = threading.Event()
+
+
+async def _pump() -> None:
+    assert hub.queue is not None
+    while True:
+        raw = await hub.queue.get()
+        try:
+            n = normalize(raw)
+        except Exception:  # noqa: BLE001 - one bad message must never stop the dashboard
+            n = None
+        if n is None:
+            hub.rejected += 1
+            continue
+        delta = hub.apply(n)
+        if delta:
+            await hub.broadcast(delta)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    hub.loop = asyncio.get_running_loop()
+    hub.queue = asyncio.Queue(maxsize=10000)
+    asyncio.create_task(_pump())
+    if DEMO_FEED:
+        threading.Thread(target=demo_thread, args=(_stop,), daemon=True).start()
+    elif KAFKA_BOOTSTRAP:
+        threading.Thread(target=kafka_thread, args=(_stop,), daemon=True).start()
+    else:
+        hub.kafka_status = "KAFKA_BOOTSTRAP not set"
+        log.warning(hub.kafka_status)
+    yield
+    _stop.set()
+
+
+api = FastAPI(title="ShadowCheck dashboard", lifespan=lifespan)
+
+
+@api.get("/")
+async def index() -> FileResponse:
+    return FileResponse(STATIC_DIR / "index.html")
+
+
+@api.get("/health")
+async def health() -> JSONResponse:
+    age = time.time() - hub.last_msg if hub.last_msg else None
+    return JSONResponse({"source": hub.kafka_status, "demo": DEMO_FEED, "lastMessageAgeS": age,
+                         "received": hub.received, "rejected": hub.rejected, "vehicles": len(hub.vehicles),
+                         "activeAlerts": len(hub.active), "viewers": len(hub.clients)})
+
+
+@api.websocket("/ws")
+async def ws(ws: WebSocket) -> None:
+    await ws.accept()
+    hub.clients.add(ws)
+    try:
+        await ws.send_text(json.dumps(hub.snapshot(), separators=(",", ":")))
+        while True:
+            await ws.receive_text()  # read-only: ignore anything the browser sends
+    except WebSocketDisconnect:
+        pass
+    finally:
+        hub.clients.discard(ws)
+
+
+api.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+
+# ---------------------------------------------------------------- ingress path handling
+# Condense's Expose HTTP(s) serves the app under an ingress path such as /<something>/. Whether that
+# prefix is stripped before the request reaches us is not documented, so map every request onto our
+# four routes by its ending. Works at the root, under a stripped prefix, or under an unstripped one.
+
+
+def route_for(path: str) -> str:
+    if path.endswith("/ws"):
+        return "/ws"
+    if path.endswith("/health"):
+        return "/health"
+    i = path.find("/static/")
+    if i != -1:
+        return path[i:]
+    return "/"
+
+
+class IngressPaths:
+    def __init__(self, inner):
+        self.inner = inner
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] in ("http", "websocket"):
+            path = route_for(scope.get("path", "/"))
+            scope = {**scope, "path": path, "raw_path": path.encode(), "root_path": ""}
+        await self.inner(scope, receive, send)
+
+
+app = IngressPaths(api)

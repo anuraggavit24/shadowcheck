@@ -1,6 +1,29 @@
-.git
-data
-simulator
-tools
-**/.env
+# Version control and editor noise
+**/.git
+**/.gitignore
+**/.gitattributes
+**/.github
+**/.vscode
+**/.idea
+
+# Local environments and caches
+**/.venv
+**/venv
 **/__pycache__
+**/*.py[cod]
+**/.pytest_cache
+
+# Secrets: never ship a real .env
+**/.env
+**/.env.*
+!**/.env.example
+
+# Not needed at runtime
+tools
+transforms/detector/wheels
+**/*.md
+**/*.log
+simulator/ground_truth.jsonl
+simulator/towers.csv
+data/world/_roads_cache
+data/world/_elevation_partial.json

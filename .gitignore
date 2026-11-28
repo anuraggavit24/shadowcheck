@@ -4,3 +4,7 @@ __pycache__/
 simulator/ground_truth.jsonl
 data/world/_roads_cache/
 data/world/_elevation_partial.json
+.claude/
+CLAUDE.md
+data/world/_structures_cache.json
+simulator/towers.csv

@@ -718,6 +718,71 @@ def challenge_consumer(conf, topic, group, fleet, stop):
     c.close()
 
 
+# Commands accepted from CONTROL_TOPIC. quit/exit/help are deliberately absent: a Kafka message
+# must never be able to stop the fleet.
+CONTROL_ALLOWED = {"list", "attack", "regional", "fault", "dq", "clear", "challenge", "auto"}
+CONTROL_MAX_LEN = 200
+
+
+def control_line(raw):
+    """Turn a control-topic message into a command line, or None if it is not an allowed command.
+
+    Accepts plain text ("attack V07 drift"), a JSON string ("\"attack V07 drift\"") or a JSON
+    object with a "command" field, because test tools often wrap text in JSON.
+    """
+    if raw is None:
+        return None
+    text = raw.decode("utf-8", "replace").strip() if isinstance(raw, bytes) else str(raw).strip()
+    if text[:1] in ('"', "{"):
+        try:
+            parsed = json.loads(text)
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, str):
+            text = parsed.strip()
+        elif isinstance(parsed, dict) and isinstance(parsed.get("command"), str):
+            text = parsed["command"].strip()
+    if not text or len(text) > CONTROL_MAX_LEN or "\n" in text:
+        return None
+    if text.split()[0].lower() not in CONTROL_ALLOWED:
+        return None
+    return text
+
+
+def control_consumer(conf, topic, group, fleet, stop):
+    """Remote version of the terminal: reads commands from CONTROL_TOPIC inside a container."""
+    from confluent_kafka import Consumer
+    c = Consumer({**conf, "group.id": group, "auto.offset.reset": "latest",
+                  "enable.auto.commit": True})
+    c.subscribe([topic])
+    print(f"[control] listening for commands on '{topic}' as group '{group}'", file=sys.stderr, flush=True)
+    try:
+        while not stop.is_set():
+            msg = c.poll(0.5)
+            if msg is None:
+                continue
+            if msg.error():
+                if "AUTHORIZATION" in str(msg.error()):
+                    print(f"[kafka] not allowed to read '{topic}' as group '{group}' - check CONTROL_TOPIC "
+                          f"and CONTROL_GROUP. Control listener stopped; telemetry keeps flowing.",
+                          file=sys.stderr, flush=True)
+                    break
+                print(f"[kafka] control consumer error: {msg.error()}", file=sys.stderr, flush=True)
+                continue
+            line = control_line(msg.value())
+            if line is None:
+                shown = (msg.value() or b"")[:80]
+                print(f"[control] rejected: {shown!r}", file=sys.stderr, flush=True)
+                continue
+            try:
+                out = handle_command(fleet, line, stop)
+            except Exception as exc:  # a bad command must never stop the simulator
+                out = f"error: {exc}"
+            print(f"[control] {line} -> {out}", file=sys.stderr, flush=True)
+    finally:
+        c.close()
+
+
 HELP = """commands:
   list
   attack <VID> drift|jump|clock|stealth_drift|stealth_lateral|hop_reset
@@ -827,6 +892,11 @@ def main():
         sink = KafkaSink(conf, t_topic)
         threading.Thread(target=challenge_consumer, daemon=True,
                          args=(conf, c_topic, c_group, fleet, stop)).start()
+        ctl_topic = os.getenv("CONTROL_TOPIC", "").strip()
+        if ctl_topic:
+            ctl_group = os.getenv("CONTROL_GROUP", "").strip() or f"{c_group}-control"
+            threading.Thread(target=control_consumer, daemon=True,
+                             args=(conf, ctl_topic, ctl_group, fleet, stop)).start()
 
     threading.Thread(target=command_loop, args=(fleet, stop), daemon=True).start()
     print(f"[sim] world: {'REAL roads' if fleet.real_world else 'built-in straight routes'}"

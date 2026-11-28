@@ -1,18 +1,33 @@
-# Root Dockerfile so Condense can build the detector from the repo root.
+# ShadowCheck - one image for all three Condense apps.
+# COMPONENT=simulator|detector|dashboard (set at deploy time) picks what runs; see docker/start.sh.
+# Condense build and app containers cannot reach pypi.org, so every package comes from ./wheels.
+# No credentials or broker addresses are baked in; they all arrive as environment variables.
 FROM python:3.11-slim
 
-ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PORT=8080
+
 WORKDIR /app
 
-# Python packages are bundled because Condense containers cannot reach pypi.org
-COPY transforms/detector/requirements.txt .
-COPY transforms/detector/wheels/ ./wheels/
-RUN pip install --no-cache-dir --no-index --find-links=./wheels -r requirements.txt
+COPY requirements.txt wheels/ /tmp/deps/
+RUN pip install --no-index --find-links=/tmp/deps -r /tmp/deps/requirements.txt \
+ && rm -rf /tmp/deps
 
-COPY transforms/detector/detector.py transforms/detector/transport.py transforms/detector/world.py transforms/detector/main.py transforms/detector/towers.csv ./
-COPY transforms/detector/world/ ./world/
+COPY simulator/            ./simulator/
+COPY data/world/           ./data/world/
+COPY transforms/detector/  ./transforms/detector/
+COPY dashboard/            ./dashboard/
+COPY docker/start.sh       ./docker/start.sh
 
-RUN useradd --create-home --uid 10001 app
+# Repair Windows line endings if any slipped through, then run as a non-root user.
+RUN sed -i 's/\r$//' ./docker/start.sh \
+ && chmod +x ./docker/start.sh \
+ && useradd --create-home --uid 10001 app
+
 USER app
+EXPOSE 8080
 
-CMD ["python", "main.py"]
+ENTRYPOINT ["/app/docker/start.sh"]

@@ -1,0 +1,7 @@
+# The repo is edited on Windows but the containers are Linux: keep these files LF.
+*.sh            text eol=lf
+Dockerfile      text eol=lf
+.dockerignore   text eol=lf
+requirements.txt text eol=lf
+*.py            text eol=lf
+*.whl           binary

@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ShadowCheck: live fleet security</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  :root {
+    --bg: #0f1216; --panel: #171b21; --panel-2: #1d222a; --line: #2a313b; --text: #e6e9ee; --muted: #9aa4b2;
+    --ok: #3fb950; --degraded: #8b949e; --fault: #d29922; --attack: #f85149; --dq: #58a6ff; --accent: #58a6ff;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { display: flex; align-items: center; gap: 16px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 17px; font-weight: 600; margin: 0; letter-spacing: .2px; }
+  header .sub { color: var(--muted); font-size: 13px; }
+  .conn { margin-left: auto; display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--degraded); display: inline-block; }
+  .counters { display: flex; gap: 8px; }
+  .counter { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; font-size: 13px; color: var(--muted); }
+  .counter b { font-size: 16px; margin-left: 4px; }
+  .counter.attack b { color: var(--attack); } .counter.fault b { color: var(--fault); } .counter.degraded b { color: var(--degraded); }
+  .banner { display: none; padding: 6px 16px; font-size: 13px; }
+  .banner.demo { background: #3b2e0a; color: #f2cc60; } .banner.stale { background: #3a1416; color: #ffb4ae; }
+  main { display: grid; grid-template-columns: minmax(0, 2fr) minmax(330px, 1fr); height: calc(100% - 56px); }
+  #map { height: 100%; min-height: 420px; background: #0b0e12; }
+  aside { overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 12px; border-left: 1px solid var(--line); }
+  section.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  section.panel h2 { font-size: 14px; font-weight: 600; margin: 0 0 8px; display: flex; align-items: center; gap: 8px; }
+  section.panel h2 .n { margin-left: auto; color: var(--muted); font-weight: 400; font-size: 12px; }
+  .security { border-color: #5c2124; } .security h2 { color: var(--attack); }
+  .maintenance { border-color: #5a4512; } .maintenance h2 { color: var(--fault); }
+  .empty { color: var(--muted); font-size: 13px; }
+  .alert { background: var(--panel-2); border-radius: 8px; padding: 8px 10px; margin-top: 8px; cursor: pointer; border: 1px solid transparent; }
+  .alert:hover { border-color: var(--line); }
+  .alert .top { display: flex; justify-content: space-between; gap: 8px; }
+  .alert .car { font-weight: 600; } .alert .meta { color: var(--muted); font-size: 12px; }
+  .bar { height: 5px; background: #2a313b; border-radius: 3px; margin: 6px 0; overflow: hidden; }
+  .bar > i { display: block; height: 100%; border-radius: 3px; }
+  .reasons { color: var(--muted); font-size: 12.5px; }
+  .tag { font-size: 11px; padding: 1px 6px; border-radius: 4px; background: #2a313b; color: var(--muted); }
+  .detail dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; font-size: 13px; }
+  .detail dt { color: var(--muted); } .detail dd { margin: 0; text-align: right; }
+  .howto ol { margin: 0; padding-left: 18px; color: var(--muted); font-size: 13px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 10px; font-size: 12px; color: var(--muted); }
+  .legend span::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; background: var(--c); }
+  .cleared { font-size: 12px; color: var(--muted); margin-top: 6px; }
+  .leaflet-container { font: inherit; }
+  #map.darken-tiles .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(0.85) contrast(0.9); }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; height: auto; } #map { height: 55vh; } aside { border-left: 0; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>ShadowCheck</h1>
+  <span class="sub">Live GPS-spoofing detection on Condense</span>
+  <div class="counters">
+    <div class="counter attack">Attacks<b id="c-attack">0</b></div>
+    <div class="counter fault">Faults<b id="c-fault">0</b></div>
+    <div class="counter degraded">Degraded GPS<b id="c-degraded">0</b></div>
+    <div class="counter">Cars<b id="c-cars">0</b></div>
+  </div>
+  <div class="conn"><span class="dot" id="conn-dot"></span><span id="conn-text">Connecting…</span></div>
+</header>
+<div class="banner demo" id="banner-demo">Demo data: this is a built-in test feed, not the live Condense pipeline.</div>
+<div class="banner stale" id="banner-stale">No live data for a while. The fleet simulator may be stopped.</div>
+<main>
+  <div id="map"></div>
+  <aside>
+    <section class="panel security">
+      <h2>Security <span class="n" id="n-security">0 active</span></h2>
+      <div id="list-security"><div class="empty">No attacks right now.</div></div>
+    </section>
+    <section class="panel maintenance">
+      <h2>Maintenance <span class="n" id="n-maint">0 active</span></h2>
+      <div id="list-maint"><div class="empty">No sensor faults right now.</div></div>
+    </section>
+    <section class="panel detail" id="detail">
+      <h2 id="detail-title">Car detail</h2>
+      <div id="detail-body" class="empty">Click a car on the map or an alert to see its readings.</div>
+    </section>
+    <section class="panel">
+      <h2>Incidents</h2>
+      <div class="empty">Regional incidents appear here once the fleet correlator is running.</div>
+    </section>
+    <section class="panel howto">
+      <h2>How to test</h2>
+      <ol>
+        <li>Watch the cars drive on real Pune roads.</li>
+        <li>Launch an attack on any car from the attack console.</li>
+        <li>See it flagged here with the reasons, and how fast it was caught.</li>
+        <li>Broken sensors go to Maintenance; only attacks reach Security.</li>
+      </ol>
+    </section>
+    <section class="panel">
+      <div class="legend">
+        <span style="--c: var(--ok)">Normal</span><span style="--c: var(--degraded)">Degraded GPS</span>
+        <span style="--c: var(--fault)">Sensor fault</span><span style="--c: var(--attack)">Attack</span>
+        <span style="--c: var(--dq)">Data quality</span>
+      </div>
+    </section>
+  </aside>
+</main>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+(() => {
+  const COLORS = { normal: "#3fb950", degraded: "#8b949e", fault: "#d29922", attack: "#f85149", dq: "#58a6ff" };
+  const REASONS = {
+    position_jump: "GPS position jumped", tower_mismatch: "Cell tower disagrees with GPS",
+    off_road: "Off the mapped road", altitude_mismatch: "Altitude doesn't match terrain",
+    clock_anomaly: "Device clock out of line", jump_while_stopped: "GPS jumped while the car was stopped",
+    wheels_stopped_gps_moving: "Wheels stopped, GPS still moving", stationary_creep: "Wheels stopped, GPS still moving",
+    dr_divergence: "GPS drifting away from the wheel and motion-sensor track", dead_reckoning: "GPS drifting away from the wheel and motion-sensor track",
+    odometer_mismatch: "Distance doesn't match the odometer", wheel_speed_mismatch: "GPS speed disagrees with the wheels",
+    signal_spoof: "Satellite signal too strong and too flat", cn0_flat: "Satellite signal too strong and too flat",
+    gps_frozen: "GPS position frozen", normal_signal: "Signal looks normal (receiver fault, not an attack)",
+    gps_dropout: "GPS fix lost", tyre_leak: "Tyre pressure dropping", suspicious_reset: "Data stream reset during an attack",
+  };
+  const plain = (code) => REASONS[code] || String(code).replace(/_/g, " ");
+  const cat = (label) => {
+    const l = String(label || "").toLowerCase();
+    if (l.includes("attack") || l.includes("spoof")) return "attack";
+    if (l.includes("fault")) return "fault";
+    if (l.includes("quality")) return "dq";
+    if (l.includes("degraded")) return "degraded";
+    return "normal";
+  };
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const fmt = (v, d = 1, unit = "") => (v === null || v === undefined || Number.isNaN(v)) ? "not reported" : `${Number(v).toFixed(d)}${unit}`;
+  const ago = (ts) => { const s = Math.max(0, Math.round(Date.now() / 1000 - ts)); return s < 60 ? `${s} s ago` : `${Math.round(s / 60)} min ago`; };
+
+  const map = L.map("map", { zoomControl: true }).setView([18.52, 73.86], 11);
+  const OSM_ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
+  // Tile providers in order. If one keeps failing (blocked DNS, offline), switch to the next.
+  const TILES = [
+    { url: "https://{s}.basemap.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", opts: { subdomains: "abcd", attribution: OSM_ATTR + ' &copy; <a href="https://carto.com/attributions">CARTO</a>' }, darken: false },
+    { url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png", opts: { attribution: OSM_ATTR }, darken: true },
+  ];
+  let tileIdx = 0, tileLayer = null, tileErrors = 0, tileLoads = 0;
+  function useTiles(i) {
+    if (tileLayer) map.removeLayer(tileLayer);
+    tileErrors = 0; tileLoads = 0;
+    const t = TILES[i];
+    document.getElementById("map").classList.toggle("darken-tiles", t.darken);
+    tileLayer = L.tileLayer(t.url, { maxZoom: 19, ...t.opts }).addTo(map);
+    tileLayer.on("tileload", () => { tileLoads += 1; });
+    tileLayer.on("tileerror", () => {
+      tileErrors += 1;
+      if (tileLoads === 0 && tileErrors >= 4 && tileIdx < TILES.length - 1) { tileIdx += 1; useTiles(tileIdx); }
+    });
+  }
+  useTiles(0);
+
+  const vehicles = new Map(), markers = new Map(), trails = new Map(), alerts = new Map();
+  let selected = null, fitted = false, lastMsg = 0, cleared = [], demo = false;
+
+  function activeCat(vid) {
+    let best = null;
+    for (const a of alerts.values()) {
+      if (a.vehicle !== vid) continue;
+      const c = cat(a.label);
+      if (c === "attack") return "attack";
+      if (c === "fault" || (c === "dq" && best !== "fault")) best = c;
+    }
+    return best;
+  }
+  function carCat(vid) {
+    const fromAlert = activeCat(vid);
+    if (fromAlert) return fromAlert;
+    const v = vehicles.get(vid);
+    if (!v) return "normal";
+    if (v.degraded) return "degraded";
+    return cat(v.status);
+  }
+
+  function drawCar(vid) {
+    const v = vehicles.get(vid);
+    if (!v || v.lat === null || v.lon === null) return;
+    const c = carCat(vid), color = COLORS[c];
+    let m = markers.get(vid);
+    if (!m) {
+      m = L.circleMarker([v.lat, v.lon], { radius: 7, weight: 2, color: "#0f1216", fillOpacity: 1 }).addTo(map);
+      m.bindTooltip(vid, { direction: "top", offset: [0, -6] });
+      m.on("click", () => select(vid));
+      markers.set(vid, m);
+    }
+    m.setLatLng([v.lat, v.lon]);
+    m.setStyle({ fillColor: color, radius: c === "attack" ? 10 : 7 });
+    let t = trails.get(vid);
+    if (!t) { t = L.polyline([], { weight: 2, opacity: 0.55 }).addTo(map); trails.set(vid, t); }
+    t.setStyle({ color });
+  }
+
+  function addTrailPoint(vid, lat, lon) {
+    const t = trails.get(vid);
+    if (!t || lat === null || lon === null) return;
+    const pts = t.getLatLngs(); pts.push([lat, lon]);
+    if (pts.length > 90) pts.shift();
+    t.setLatLngs(pts);
+  }
+
+  function alertCard(a) {
+    const c = cat(a.label), pct = a.confidence === null ? 0 : Math.round(a.confidence * 100);
+    const reasons = (a.reasons || []).map(plain).join(" · ") || "No reasons reported";
+    const ttd = a.ttd_s !== null && a.ttd_s !== undefined ? `caught in ${Math.round(a.ttd_s)} s` : `since ${ago(a.first_ts || a.ts)}`;
+    return `<div class="alert" data-vid="${esc(a.vehicle)}">
+      <div class="top"><span class="car">${esc(a.vehicle)} · ${esc(String(a.label).replace(/_/g, " "))}</span>
+      <span class="meta">${esc(ttd)}</span></div>
+      <div class="bar"><i style="width:${pct}%;background:${COLORS[c]}"></i></div>
+      <div class="reasons">${esc(reasons)}</div>
+      <div class="meta">confidence ${a.confidence === null ? "not reported" : pct + "%"} · <span class="tag">${esc(a.state)}</span></div>
+    </div>`;
+  }
+
+  function renderLists() {
+    const all = [...alerts.values()].sort((x, y) => (y.ts || 0) - (x.ts || 0));
+    const sec = all.filter((a) => cat(a.label) === "attack");
+    const maint = all.filter((a) => cat(a.label) !== "attack");
+    document.getElementById("list-security").innerHTML = sec.length ? sec.map(alertCard).join("") : '<div class="empty">No attacks right now.</div>';
+    const clearedHtml = cleared.length ? `<div class="cleared">Recently cleared: ${cleared.slice(0, 5).map((a) => esc(a.vehicle) + " " + esc(String(a.label).replace(/_/g, " "))).join(", ")}</div>` : "";
+    document.getElementById("list-maint").innerHTML = (maint.length ? maint.map(alertCard).join("") : '<div class="empty">No sensor faults right now.</div>') + clearedHtml;
+    document.getElementById("n-security").textContent = `${sec.length} active`;
+    document.getElementById("n-maint").textContent = `${maint.length} active`;
+    document.querySelectorAll(".alert").forEach((el) => el.addEventListener("click", () => select(el.dataset.vid, true)));
+    const cats = [...vehicles.keys()].map(carCat);
+    document.getElementById("c-attack").textContent = new Set(sec.map((a) => a.vehicle)).size;
+    document.getElementById("c-fault").textContent = new Set(maint.filter((a) => cat(a.label) === "fault").map((a) => a.vehicle)).size;
+    document.getElementById("c-degraded").textContent = cats.filter((c) => c === "degraded").length;
+    document.getElementById("c-cars").textContent = vehicles.size;
+  }
+
+  function renderDetail() {
+    if (!selected) return;
+    const v = vehicles.get(selected) || {}, c = carCat(selected);
+    const carAlerts = [...alerts.values()].filter((a) => a.vehicle === selected);
+    document.getElementById("detail-title").innerHTML = `${esc(selected)} <span class="tag" style="color:${COLORS[c]}">${esc(c === "dq" ? "data quality" : c)}</span>`;
+    const row = (k, val) => `<dt>${k}</dt><dd>${val}</dd>`;
+    document.getElementById("detail-body").className = "";
+    document.getElementById("detail-body").innerHTML = `<dl>
+      ${row("GPS speed", fmt(v.gps_speed, 1, " m/s"))}${row("Wheel speed", fmt(v.wheel_speed, 1, " m/s"))}
+      ${row("Distance from road", fmt(v.road_dist_m, 0, " m"))}${row("Altitude difference", fmt(v.alt_dev_m, 0, " m"))}
+      ${row("Signal strength", fmt(v.cn0, 1, " dB-Hz"))}${row("HDOP", fmt(v.hdop, 1))}
+      ${row("Satellites", fmt(v.sats, 0))}${row("Serving tower", esc(v.tower ?? "not reported"))}
+      ${row("OSNMA", esc(v.osnma ?? "not reported"))}${row("Last update", v.ts ? ago(v.ts) : "never")}
+    </dl>${carAlerts.length ? `<div style="margin-top:8px">${carAlerts.map(alertCard).join("")}</div>` : ""}`;
+  }
+
+  function select(vid, pan = false) {
+    selected = vid;
+    const v = vehicles.get(vid);
+    if (pan && v && v.lat !== null) map.panTo([v.lat, v.lon]);
+    renderDetail();
+  }
+
+  function onState(v) {
+    vehicles.set(v.vehicle, v);
+    drawCar(v.vehicle);
+    addTrailPoint(v.vehicle, v.lat, v.lon);
+    if (!fitted && markers.size >= 3) {
+      fitted = true;
+      map.fitBounds(L.featureGroup([...markers.values()]).getBounds().pad(0.2));
+    }
+  }
+
+  function onAlert(a) {
+    if (["cleared", "resolved", "closed"].includes(a.state)) { alerts.delete(a.alert_id); cleared.unshift(a); cleared = cleared.slice(0, 30); }
+    else alerts.set(a.alert_id, a);
+    drawCar(a.vehicle);
+  }
+
+  let renderPending = false;
+  function scheduleRender() {
+    if (renderPending) return;
+    renderPending = true;
+    requestAnimationFrame(() => { renderPending = false; renderLists(); renderDetail(); });
+  }
+
+  function setConn(ok, text) {
+    document.getElementById("conn-dot").style.background = ok ? "var(--ok)" : "var(--attack)";
+    document.getElementById("conn-text").textContent = text;
+  }
+
+  function connect() {
+    // Relative to the page, so it also works under the Condense ingress path (e.g. https://host/some/path/).
+    const base = location.pathname.endsWith("/") ? location.pathname : location.pathname + "/";
+    const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${base}ws`);
+    ws.onopen = () => setConn(true, "Live");
+    ws.onclose = () => { setConn(false, "Reconnecting…"); setTimeout(connect, 2000); };
+    ws.onmessage = (ev) => {
+      let msg; try { msg = JSON.parse(ev.data); } catch { return; }
+      lastMsg = Date.now();
+      if (msg.type === "snapshot") {
+        demo = !!msg.demo;
+        document.getElementById("banner-demo").style.display = demo ? "block" : "none";
+        alerts.clear();
+        (msg.vehicles || []).forEach(onState);
+        Object.entries(msg.trails || {}).forEach(([vid, pts]) => { const t = trails.get(vid); if (t) t.setLatLngs(pts); });
+        (msg.alerts || []).forEach((a) => alerts.set(a.alert_id, a));
+        cleared = msg.cleared || [];
+        [...vehicles.keys()].forEach(drawCar);
+      } else if (msg.type === "state") onState(msg.v);
+      else if (msg.type === "alert") onAlert(msg.a);
+      scheduleRender();
+    };
+  }
+
+  setInterval(() => {
+    const stale = lastMsg && Date.now() - lastMsg > 15000;
+    document.getElementById("banner-stale").style.display = stale ? "block" : "none";
+    if (selected) renderDetail();
+  }, 2000);
+
+  connect();
+})();
+</script>
+</body>
+</html>
