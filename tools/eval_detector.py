@@ -82,8 +82,8 @@ def main():
 
     step(150)                                         # warm-up, clean
 
-    kinds = [("attack", "drift"), ("attack", "jump"), ("attack", "clock"), ("regional", None),
-             ("fault", "gps_dropout"), ("fault", "frozen_gps"), ("fault", "tyre_leak"),
+    kinds = [("attack", "drift"), ("attack", "jump"), ("attack", "clock"), ("attack", "freeze"), ("regional", None),
+             ("fault", "gps_dropout"), ("fault", "frozen_gps"), ("fault", "tyre_leak"), ("fault", "fuel_leak"),
              ("dq", "bad_values"), ("dq", "bad_types"), ("dq", "duplicate"), ("dq", "missing_fields")]
     vids = list(fleet.vehicles)
     for _ in range(args.episodes):

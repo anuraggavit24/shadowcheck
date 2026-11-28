@@ -12,6 +12,11 @@ returns the events to publish. Every GPS fix is checked against the vehicle's
   GNSS signal stats   -> spoofer signature         (strong, flat C/N0)
   server clock        -> message timestamp         (time spoofing)
   tyre pressures      -> thermal model             (leaks / punctures)
+  engine rpm/ignition -> GPS speed                 (car idling, GPS says moving)
+  fuel level          -> distance driven           (leaks / siphoning)
+  Galileo OSNMA       -> authentication lost       (capable receivers only; adds evidence,
+                                                    never switches a check off)
+  challenge-response  -> extra truthful readings on demand (see challenge.py)
 
 Labels: suspected_attack, sensor_fault, data_quality.
 Fleet-level correlation (single vs regional) is done downstream by the correlator.
@@ -39,10 +44,15 @@ WEIGHTS = {
     "gps_dropout": 0.70,
     "gps_frozen": 0.70,
     "tyre_pressure_loss": 0.70,
+    "engine_vs_gps": 0.35,
+    "osnma_lost": 0.30,          # never enough on its own (benign losses happen)
+    "challenge_failed": 0.60,
+    "challenge_unanswered": 0.25,
+    "fuel_loss": 0.70,
 }
 # signals a GNSS spoofer produces but a broken receiver does not
 SPOOF_SIGNATURE = {"position_jump", "gnss_anomaly", "clock_anomaly", "creep_while_stopped",
-                   "jump_while_stopped"}
+                   "jump_while_stopped", "osnma_lost", "challenge_failed"}
 # stationary check: wheels and IMU say the car is still, so the GPS fix must not move.
 # Odometer/tyre errors scale with distance driven and are zero when stopped; a spoofer's
 # drift grows with time and keeps going at a red light.
@@ -63,8 +73,29 @@ DEGRADED_HDOP = 2.0
 DEGRADED_SAT_DROP = 3
 SAT_DROP_WINDOW = 3        # ... within this many fixes
 CREEP_MAX_HDOP = 2.0       # only judge creep while signal quality is good (multipath wanders)
+# A "degraded signal" claim (high HDOP / satellites lost) switches checks off, and HDOP and the
+# satellite count come from the receiver - which a spoofer controls. So the claim must be backed
+# by what real multipath does to the signal (C/N0 drops several dB or turns noisy), and checks
+# are only suppressed for a limited share of the time.
+DEGRADED_CN0_DROP = 3.0     # dB below the car's own clean-signal level
+DEGRADED_CN0_NOISY = 1.5    # dB std over the last few fixes
+DEGRADED_BUDGET_S = 180     # at most this much suppression ...
+DEGRADED_BUDGET_WIN_S = 300 # ... per this window; beyond that the checks run regardless
+# engine vs GPS: wheels still, engine idling (or ignition off), GPS says the car is moving
+ENGINE_IDLE_RPM = 1100
+ENGINE_GPS_KMH = 25.0
+# fuel: consumption well beyond what the distance driven and idling explain
+FUEL_WIN_S = 180
+FUEL_MIN_SPAN_S = 120
+FUEL_L_PER_KM_MAX = 0.13    # generous upper bound for a car (normal ~0.065-0.085)
+FUEL_IDLE_L_PER_H = 1.5
+FUEL_EXCESS_L = 0.6
+# OSNMA: a receiver that normally authenticates and then stops, with a good signal
+OSNMA_SEEN_N = 10
+OSNMA_LOST_N = 3
 # GPS disagrees with the physical shadow - spoofing OR receiver fault
-KINEMATIC = {"dr_residual", "speed_mismatch", "tower_mismatch", "off_road", "altitude_mismatch"}
+KINEMATIC = {"dr_residual", "speed_mismatch", "tower_mismatch", "off_road", "altitude_mismatch",
+             "engine_vs_gps", "challenge_unanswered"}
 # map-based signals: maps have gaps (village roads, compounds, petrol pumps) and terrain models
 # ignore bridges, so these only ever ADD weight to other evidence - never alert on their own
 MAP_ONLY = {"off_road", "altitude_mismatch"}
@@ -74,9 +105,11 @@ ALT_TOL_M = 45.0           # ... or this far above/below the terrain model
 PERSIST_N = 5              # ... for this many consecutive fixes
 STRUCTURE_M = 40.0         # within this of a mapped bridge/tunnel: skip the altitude check
 SUSPICION_TRIGGERS = SPOOF_SIGNATURE | (KINEMATIC - {"dr_residual"})
-FAULT_ONLY = {"gps_dropout", "gps_frozen", "tyre_pressure_loss"}
+FAULT_ONLY = {"gps_dropout", "gps_frozen", "tyre_pressure_loss", "fuel_loss"}
 HEADING_GAIN = 0.01        # per second: how fast GPS heading corrects the IMU heading when clean
 SUSPICION_HOLD_S = 60      # freeze heading correction this long after any suspicious signal
+ATTACK_STICKY_S = 300      # after an attack label, GPS disagreement on that car stays "attack"
+STICKY_SIGNALS = {"dr_residual", "tower_mismatch", "off_road", "altitude_mismatch"}  # position-type only
 SEED_STRAIGHT_N = 3        # trusted heading is seeded from GPS only after this many straight fixes:
 SEED_MAX_YAW_DPS = 1.5     #   GPS heading lags in a turn, and a seed taken mid-turn is several
 SEED_MAX_HDG_STEP = 2.0    #   degrees off, which dead reckoning turns into ~100 m within two minutes
@@ -171,6 +204,13 @@ def validate(msg):
             p.append("gps_heading_invalid")
         if gps.get("alt_m") is not None and not _num(gps.get("alt_m"), -500, 9000):
             p.append("gps_altitude_invalid")
+        if gps.get("cn0_dbhz") is not None and not _num(gps.get("cn0_dbhz"), 0, 80):
+            p.append("gps_signal_invalid")
+        if gps.get("hdop") is not None and not _num(gps.get("hdop"), 0, 100):
+            p.append("gps_signal_invalid")
+        sats = gps.get("sats")
+        if sats is not None and (isinstance(sats, bool) or not isinstance(sats, int) or not 0 <= sats <= 80):
+            p.append("gps_signal_invalid")
     can = msg.get("can")
     if not isinstance(can, dict):
         p.append("can_missing")
@@ -244,11 +284,36 @@ class VehicleState:
         self.last_arrival = None
         self.late = False
         self.last_odo_km = None
+        self.cn0_good = None              # car's own clean-signal C/N0 level (EMA)
+        self.degraded_log = deque()       # (t) seconds spent with checks suppressed
+        self.degraded_unverified = False
+        self.mp_like = False
+        self.mp_until = 0.0
+        self.claim_unv_n = 0
+        self.prev_fix_good = True
+        self.attack_recent_until = 0.0
+        self.receiver_fault_until = 0.0
+        self.engine_flags = deque(maxlen=8)
+        self.fuel_hist = deque()          # (t, fuel_l, odo_m)
+        self.osnma_auth_n = 0
+        self.osnma_lost_n = 0
+        self.osnma = None
+        self.health = 1.0                 # per-car sensor health (1 = healthy)
+        self.challenge_fail_until = 0.0
+        self.challenge_noresp_until = 0.0
+        self.challenge_state = None       # last challenge: verifying / passed / failed / ...
 
 
 class Detector:
-    def __init__(self, towers, log=print, roads=None, dem=None, structures=None):
+    def __init__(self, towers, log=print, roads=None, dem=None, structures=None,
+                 emit_trusted=False, emit_quarantine=False, challenges=None):
+        """emit_trusted: also emit a 'trusted_location' event per fix (position + trust level) for
+        other apps. emit_quarantine: also emit 'quarantine' events wrapping raw telemetry from cars
+        under suspicion or failing validation. challenges: a challenge.ChallengeManager or None."""
         self.towers = towers
+        self.emit_trusted = emit_trusted
+        self.emit_quarantine = emit_quarantine
+        self.challenges = challenges
         self.structures = structures  # world.RoadIndex of bridge/tunnel ways, or None
         self.roads = roads            # world.RoadIndex or None
         self.dem = dem                # world.Dem or None
@@ -278,9 +343,11 @@ class Detector:
             self.stats["ignored"] += 1
             return []
         mtype = msg.get("type")
-        if mtype == "challenge_response":           # correlator's business
-            self.stats["forwarded"] += 1
-            return [msg]
+        if mtype == "challenge_response":
+            if self.challenges is None:
+                self.stats["forwarded"] += 1
+                return [msg]
+            return self.challenges.on_response(self, msg, now)
         if mtype != "telemetry":
             self.stats["ignored"] += 1
             return []
@@ -322,7 +389,10 @@ class Detector:
         now = self._effective_now(st, msg, now)       # late (buffered) messages run on device time
         self._advance(st, msg, now)                   # time step + IMU heading, even for bad messages
         problems = validate(msg)
+        st.health += (0.05 * (0.0 - st.health)) if problems else (0.01 * (1.0 - st.health))
         if problems:
+            if self.emit_quarantine:
+                out.append(self._quarantine(st, msg, now, "failed validation: " + ", ".join(problems[:4])))
             st.psi_resync = True
             st.fixes_since_gap = 0
             self.stats["invalid"] += 1
@@ -334,7 +404,16 @@ class Detector:
 
         signals = self._check(st, msg, now)
         out += self._decide(st, now, signals, dq=False, msg=msg)
-        out.append(self._vehicle_state(st, msg, now, signals))
+        if "sensor_fault" in st.active:
+            st.health += 0.02 * (0.5 - st.health)        # a car with a faulty sensor is less healthy
+        state = self._vehicle_state(st, msg, now, signals)
+        out.append(state)
+        if self.emit_trusted:
+            out.append(self._trusted(st, state))
+        if self.emit_quarantine and "suspected_attack" in st.active:
+            out.append(self._quarantine(st, msg, now, "vehicle under suspected attack"))
+        if self.challenges is not None:
+            out += self.challenges.tick(self, st, msg, now, signals)
         return out
 
     # -- late delivery --------------------------------------------------------
@@ -428,6 +507,7 @@ class Detector:
         target = 0.12 * (wheel_kmh / 120.0) ** 2
         st.heat += (target - st.heat) * dt / 600.0
         self._check_tyres(st, msg["tyres_psi"], sig)
+        self._check_fuel(st, can, odo_m, now, sig)
 
         # clock: message timestamp vs server receive time
         self._check_clock(st, msg["ts"], now, warm, sig)
@@ -458,10 +538,39 @@ class Detector:
         # and setting change the count slowly, which must not switch the dead-reckoning check off
         before = st.sats_hist[-1 - SAT_DROP_WINDOW] if len(st.sats_hist) > SAT_DROP_WINDOW else None
         sudden_drop = sats_now is not None and before is not None and before - sats_now >= DEGRADED_SAT_DROP
-        if hdop_now > DEGRADED_HDOP or sudden_drop:
-            st.degraded_until = now + 30
+        cn0_now = float(gps["cn0_dbhz"]) if _num(gps.get("cn0_dbhz")) else None
+        claim = hdop_now > DEGRADED_HDOP or sudden_drop
+        st.degraded_unverified = False
+        st.mp_like = False                # this fix looks like real multipath (claim + signal agree)
+        if claim:
+            recent = [c for c in list(st.cn0)[-3:]] + ([cn0_now] if cn0_now is not None else [])
+            corroborated = False
+            if len(recent) >= 3:
+                m = sum(recent) / len(recent)
+                sd = math.sqrt(sum((c - m) ** 2 for c in recent) / len(recent))
+                dropped = st.cn0_good is not None and m <= st.cn0_good - DEGRADED_CN0_DROP
+                corroborated = dropped or sd >= DEGRADED_CN0_NOISY
+            if corroborated:
+                st.mp_until = now + 30        # a canyon episode lasts tens of seconds
+            while st.degraded_log and now - st.degraded_log[0] > DEGRADED_BUDGET_WIN_S:
+                st.degraded_log.popleft()
+            within_budget = len(st.degraded_log) * st.dt < DEGRADED_BUDGET_S
+            if corroborated and within_budget:
+                st.degraded_until = now + 30
+            elif now >= st.degraded_until:
+                st.degraded_unverified = True   # claimed but not backed by the signal: keep checking
+        st.mp_like = now < st.mp_until
+        # a claimed-but-unconfirmed bad signal: the first fix of a real canyon episode often looks
+        # like this (C/N0 not down yet), a spoofer faking HDOP looks like this for ever
+        st.claim_unv_n = st.claim_unv_n + 1 if (claim and not st.mp_like) else 0
+        stop_usable = not st.mp_like and (not claim or st.claim_unv_n >= 3)
         degraded = now < st.degraded_until
+        if degraded:
+            st.degraded_log.append(now)
+        elif cn0_now is not None and hdop_now <= DEGRADED_HDOP and not claim:
+            st.cn0_good = cn0_now if st.cn0_good is None else st.cn0_good + 0.05 * (cn0_now - st.cn0_good)
         st.last_signals["gps_degraded"] = degraded
+        st.last_signals["gps_degraded_unverified"] = st.degraded_unverified
         if degraded:
             st.hist.clear()               # don't let multipath fixes poison the dead-reckoning window
             st.dr_flags.clear()
@@ -473,7 +582,8 @@ class Detector:
             d = haversine(plat, plon, lat, lon)
             excess = d - max(0.0, odo_m - podo)
             if 0 < el < 5 and excess > 40:
-                good_signal = _num(gps.get("hdop")) and gps["hdop"] <= DEGRADED_HDOP and now >= st.degraded_until
+                good_signal = (_num(gps.get("hdop")) and gps["hdop"] <= DEGRADED_HDOP and now >= st.degraded_until
+                               and st.prev_fix_good)     # the fix we jumped FROM must be clean too
                 recovering = now < st.recover_until or "sensor_fault" in st.active   # receiver coming back
                 if wheel_kmh < STOP_WHEEL_KMH and good_signal and not recovering:
                     st.creep_hold_until = now + 30         # standing car, clean signal, GPS jumped
@@ -490,6 +600,7 @@ class Detector:
         if now < st.jump_until:
             sig["position_jump"] = 1.0
         st.prev_fix = (now, lat, lon, odo_m)
+        st.prev_fix_good = not claim and not st.mp_like
 
         # 2. trusted heading: IMU-integrated (above); GPS heading corrects it slowly, only while
         #    moving and nothing is suspicious (a spoofer must not be able to steer it)
@@ -551,7 +662,7 @@ class Detector:
         yaw = float(imu["yaw_rate_dps"])
         hdop = gps.get("hdop") if _num(gps.get("hdop")) else 99.0
         if wheel_kmh < STOP_WHEEL_KMH and abs(accel) < 0.3 and abs(yaw) < 1.0:
-            if not degraded:
+            if not degraded and stop_usable:
                 s_ms = gps_kmh / 3.6
                 f1 = math.exp(-((s_ms - SPRT_MU1) ** 2) / (2 * SPRT_SIGMA ** 2))
                 f0 = 2.0 * math.exp(-(s_ms ** 2) / (2 * SPRT_SIGMA ** 2))
@@ -561,7 +672,8 @@ class Detector:
                     st.sprt = 0.0
                 elif st.sprt <= SPRT_ACCEPT_H0:
                     st.sprt = 0.0
-            st.stop_fixes.append((now, lat, lon, hdop))
+            # a high HDOP only excludes the fix when the signal backs it up (C3: HDOP is spoofable)
+            st.stop_fixes.append((now, lat, lon, min(hdop, CREEP_MAX_HDOP) if stop_usable else 99.0))
             if len(st.stop_fixes) > 120:
                 st.stop_fixes.pop(0)
             creep = self._creep(st.stop_fixes)
@@ -647,6 +759,31 @@ class Detector:
                 std4 = math.sqrt(sum((c - mean4) ** 2 for c in last4) / 4.0)
                 if mean4 > 46.5 and std4 < 0.8 and mean4 - min(prior) > 5.0:
                     sig["gnss_anomaly"] = 0.6
+        # 10. engine vs GPS: wheels still and engine idling (or ignition off) while GPS moves
+        rpm = can.get("rpm") if _num(can.get("rpm")) else None
+        ignition_off = can.get("ignition") is False
+        idle = ignition_off or (rpm is not None and rpm < ENGINE_IDLE_RPM)
+        st.engine_flags.append(idle and wheel_kmh < 2.0 and gps_kmh > ENGINE_GPS_KMH)
+        if sum(st.engine_flags) >= 5:
+            sig["engine_vs_gps"] = 1.0
+
+        # 11. Galileo OSNMA: a receiver that normally authenticates and stops doing so
+        osnma = gps.get("osnma") if isinstance(gps.get("osnma"), str) else None
+        st.osnma = osnma
+        if osnma == "authenticated":
+            st.osnma_auth_n = min(st.osnma_auth_n + 1, 10_000)
+            st.osnma_lost_n = 0
+        elif osnma is not None and osnma != "not_supported" and st.osnma_auth_n >= OSNMA_SEEN_N:
+            st.osnma_lost_n = st.osnma_lost_n + 1 if not degraded else 0
+            if st.osnma_lost_n >= OSNMA_LOST_N:
+                sig["osnma_lost"] = 1.0
+
+        # 12. challenge-response verdicts (set by the challenge manager)
+        if now < st.challenge_fail_until:
+            sig["challenge_failed"] = 1.0
+        elif now < st.challenge_noresp_until:
+            sig["challenge_unanswered"] = 1.0
+
         # freeze GPS heading correction while anything independent of the heading looks wrong.
         # dr_residual is excluded: it is computed FROM the heading, so letting it freeze the
         # correction locks in a small heading error after sharp turns and feeds on itself.
@@ -770,6 +907,38 @@ class Detector:
             sig["clock_anomaly"] = min(1.0, 0.5 + abs(dev) / 20000.0)
         st.last_signals["clock_dev_ms"] = int(dev)
 
+    def _check_fuel(self, st, can, odo_m, now, sig):
+        fuel = can.get("fuel_l")
+        if not _num(fuel, 0, 500):
+            return
+        fuel = float(fuel)
+        if st.fuel_hist and fuel > st.fuel_hist[-1][1] + 2.0:
+            st.fuel_hist.clear()                         # refuelled: start a new window
+        st.fuel_hist.append((now, fuel, odo_m))
+        while st.fuel_hist and now - st.fuel_hist[0][0] > FUEL_WIN_S:
+            st.fuel_hist.popleft()
+        if len(st.fuel_hist) < 20 or now - st.fuel_hist[0][0] < FUEL_MIN_SPAN_S:
+            return
+        head = sorted(f for _, f, _ in list(st.fuel_hist)[:10])
+        tail = sorted(f for _, f, _ in list(st.fuel_hist)[-10:])
+        used = head[5] - tail[5]                          # medians: gauge noise and sloshing
+        span_h = (st.fuel_hist[-1][0] - st.fuel_hist[0][0]) / 3600.0
+        dist_km = max(0.0, (st.fuel_hist[-1][2] - st.fuel_hist[0][2]) / 1000.0)
+        allowed = dist_km * FUEL_L_PER_KM_MAX + span_h * FUEL_IDLE_L_PER_H
+        # ... and still happening: the last minute alone must show excess too, so the alert ends
+        # soon after the leak is fixed instead of lingering for the whole window
+        recent = [x for x in st.fuel_hist if now - x[0] <= 60.0]
+        ongoing = False
+        if len(recent) >= 20:
+            rh = sorted(f for _, f, _ in recent[:8])
+            rt = sorted(f for _, f, _ in recent[-8:])
+            r_used = rh[4] - rt[4]
+            r_allowed = (max(0.0, (recent[-1][2] - recent[0][2]) / 1000.0) * FUEL_L_PER_KM_MAX
+                         + (recent[-1][0] - recent[0][0]) / 3600.0 * FUEL_IDLE_L_PER_H)
+            ongoing = r_used - r_allowed > FUEL_EXCESS_L / 2
+        if used - allowed > FUEL_EXCESS_L and ongoing:
+            sig["fuel_loss"] = min(1.0, 0.6 + (used - allowed) / 3.0)
+
     def _check_tyres(self, st, psi, sig):
         factor = 1.0 + st.heat
         if st.tyre_cold is None:
@@ -817,9 +986,18 @@ class Detector:
         signal_known = len(st.cn0) >= 8                  # enough GNSS samples to judge the signature
         # frozen position + normal signal = stuck receiver; frozen + spoofer signal = stationary spoof
         frozen_fault = "gps_frozen" in signals and "gnss_anomaly" not in signals
+        if frozen_fault or "gps_dropout" in signals:
+            st.receiver_fault_until = now + 120     # a receiver symptom: don't extend an attack over it
         if has_signature and conf >= 0.35 and not frozen_fault:
             labels["suspected_attack"] = (round(conf * damp, 3), sorted(attack_sig),
                                           self._reason(attack_sig))
+        elif attack_sig and not frozen_fault and now < st.attack_recent_until and \
+                now >= st.receiver_fault_until and any(k in STICKY_SIGNALS for k in attack_sig):
+            # same car was confirmed attacked minutes ago: further GPS disagreement is the same
+            # incident, not a new maintenance job (stops the label flapping attack <-> fault)
+            labels["suspected_attack"] = (round(max(conf, 0.35) * damp, 3), sorted(attack_sig),
+                                          "continuing: this car was confirmed under attack recently; "
+                                          + self._reason(attack_sig))
         elif attack_sig and not has_signature and st.last_signals.get("gps_degraded") and not frozen_fault:
             pass   # urban canyon / multipath: environment, not a vehicle fault (flagged in vehicle_state)
         elif attack_sig and ((not has_signature and signal_known) or frozen_fault):
@@ -827,6 +1005,8 @@ class Detector:
             # receiver fault, not spoofing. Goes to maintenance.
             labels["sensor_fault"] = (round(min(0.9, conf + 0.2) * damp, 3), sorted(attack_sig),
                                       "GPS inconsistent with wheel/IMU, normal GNSS signal, tower agrees")
+        if "suspected_attack" in labels:
+            st.attack_recent_until = now + ATTACK_STICKY_S
         faults = {k: v for k, v in signals.items() if k in FAULT_ONLY}
         if "suspected_attack" in labels:
             faults.pop("gps_frozen", None)            # explained by the spoof
@@ -856,6 +1036,11 @@ class Detector:
             "tyre_pressure_loss": "tyre pressure below thermal-model expectation",
             "off_road": "position is off the mapped road network",
             "altitude_mismatch": "reported altitude does not match the terrain at that position",
+            "engine_vs_gps": "GPS says the car is moving while wheels are still and the engine idles",
+            "osnma_lost": "Galileo authentication (OSNMA) lost on a receiver that normally has it",
+            "challenge_failed": "challenge failed: the car's own tower readings contradict its GPS position",
+            "challenge_unanswered": "the car did not answer two challenges",
+            "fuel_loss": "fuel dropping faster than the distance driven explains (leak or theft)",
         }
         return "; ".join(text.get(k, k) for k in sorted(sig, key=lambda k: -sig[k]))
 
@@ -918,6 +1103,48 @@ class Detector:
             "warmup": now - st.first_seen < WARMUP_S,
         }
 
+    def _trust(self, st, signals, now):
+        """0..1 trust in this fix: evidence against it, the car's labels and its sensor health."""
+        t = 1.0
+        for k, v in signals.items():
+            if k in SPOOF_SIGNATURE or k in KINEMATIC or k in ("gps_frozen",):
+                t *= 1.0 - WEIGHTS.get(k, 0.3) * v
+        if "suspected_attack" in st.active:
+            t = min(t, 0.1)
+        if "sensor_fault" in st.active:
+            t *= 0.6
+        if st.last_signals.get("gps_degraded"):
+            t *= 0.8
+        if now - st.first_seen < WARMUP_S:
+            t *= 0.8
+        return round(max(0.0, t * (0.5 + 0.5 * st.health)), 3)
+
+    def _trusted(self, st, state):
+        trust = state["trust"]
+        return {
+            "msg_id": str(uuid.uuid4()),
+            "type": "trusted_location",
+            "source": "shadowcheck-detector",
+            "vehicle_id": st.vid,
+            "ts": state["ts"],
+            "lat": state["lat"],
+            "lon": state["lon"],
+            "trust": trust,
+            "status": "trusted" if trust >= 0.7 else "degraded" if trust >= 0.4 else "untrusted",
+            "labels": state["labels"],
+        }
+
+    def _quarantine(self, st, msg, now, why):
+        return {
+            "msg_id": str(uuid.uuid4()),
+            "type": "quarantine",
+            "source": "shadowcheck-detector",
+            "vehicle_id": st.vid,
+            "ts": int(now * 1000),
+            "reason": why,
+            "telemetry": msg,
+        }
+
     def _vehicle_state(self, st, msg, now, signals):
         gps, can = msg["gps"], msg["can"]
         cell = msg.get("cell") if isinstance(msg.get("cell"), dict) else {}
@@ -948,6 +1175,13 @@ class Detector:
             "clock_dev_ms": st.last_signals.get("clock_dev_ms"),
             "creep_ms": st.last_signals.get("creep_ms"),
             "gps_degraded": bool(st.last_signals.get("gps_degraded")),
+            "gps_degraded_unverified": bool(st.last_signals.get("gps_degraded_unverified")),
+            "osnma": st.osnma,
+            "fuel_l": can.get("fuel_l"),
+            "rpm": can.get("rpm"),
+            "trust": self._trust(st, signals, now),
+            "health": round(st.health, 3),
+            "challenge": st.challenge_state,
             "road_dist_m": st.last_signals.get("road_dist_m"),
             "alt_dev_m": st.last_signals.get("alt_dev_m"),
             "unmapped_road": bool(st.last_signals.get("unmapped_road")),

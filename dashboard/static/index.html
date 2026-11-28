@@ -8,23 +8,24 @@
 <style>
   :root {
     --bg: #0f1216; --panel: #171b21; --panel-2: #1d222a; --line: #2a313b; --text: #e6e9ee; --muted: #9aa4b2;
-    --ok: #3fb950; --degraded: #8b949e; --fault: #d29922; --attack: #f85149; --dq: #58a6ff; --accent: #58a6ff;
+    --ok: #3fb950; --degraded: #8b949e; --fault: #d29922; --attack: #f85149; --dq: #58a6ff; --jam: #bc8cff; --accent: #58a6ff;
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
     font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-  header { display: flex; align-items: center; gap: 16px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+  header { display: flex; align-items: center; gap: 16px; padding: 10px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
   header h1 { font-size: 17px; font-weight: 600; margin: 0; letter-spacing: .2px; }
   header .sub { color: var(--muted); font-size: 13px; }
   .conn { margin-left: auto; display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
   .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--degraded); display: inline-block; }
-  .counters { display: flex; gap: 8px; }
+  .counters { display: flex; gap: 8px; flex-wrap: wrap; }
   .counter { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; font-size: 13px; color: var(--muted); }
   .counter b { font-size: 16px; margin-left: 4px; }
   .counter.attack b { color: var(--attack); } .counter.fault b { color: var(--fault); } .counter.degraded b { color: var(--degraded); }
+  .counter.inc b { color: var(--jam); }
   .banner { display: none; padding: 6px 16px; font-size: 13px; }
   .banner.demo { background: #3b2e0a; color: #f2cc60; } .banner.stale { background: #3a1416; color: #ffb4ae; }
-  main { display: grid; grid-template-columns: minmax(0, 2fr) minmax(330px, 1fr); height: calc(100% - 56px); }
+  main { display: grid; grid-template-columns: minmax(0, 2fr) minmax(340px, 1fr); height: calc(100% - 56px); }
   #map { height: 100%; min-height: 420px; background: #0b0e12; }
   aside { overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 12px; border-left: 1px solid var(--line); }
   section.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
@@ -32,6 +33,7 @@
   section.panel h2 .n { margin-left: auto; color: var(--muted); font-weight: 400; font-size: 12px; }
   .security { border-color: #5c2124; } .security h2 { color: var(--attack); }
   .maintenance { border-color: #5a4512; } .maintenance h2 { color: var(--fault); }
+  .incidents { border-color: #3d2f5c; } .incidents h2 { color: var(--jam); }
   .empty { color: var(--muted); font-size: 13px; }
   .alert { background: var(--panel-2); border-radius: 8px; padding: 8px 10px; margin-top: 8px; cursor: pointer; border: 1px solid transparent; }
   .alert:hover { border-color: var(--line); }
@@ -41,9 +43,21 @@
   .bar > i { display: block; height: 100%; border-radius: 3px; }
   .reasons { color: var(--muted); font-size: 12.5px; }
   .tag { font-size: 11px; padding: 1px 6px; border-radius: 4px; background: #2a313b; color: var(--muted); }
+  .chip { font-size: 11px; padding: 1px 6px; border-radius: 4px; margin-left: 4px; }
+  .chip.verifying { background: #1f3350; color: #9ecbff; } .chip.failed { background: #4a1a1c; color: #ffb4ae; }
+  .chip.passed { background: #17361f; color: #9be9a8; } .chip.other { background: #2a313b; color: var(--muted); }
+  .note { font-size: 12px; color: #d2a8ff; margin-top: 4px; }
+  .caught { color: var(--ok); font-weight: 600; }
+  details { margin-top: 6px; font-size: 12.5px; color: var(--muted); }
+  details summary { cursor: pointer; color: var(--accent); }
+  details pre { white-space: pre-wrap; font: 12px/1.45 ui-monospace, Consolas, monospace; color: var(--text); background: #12161b; padding: 8px; border-radius: 6px; margin: 6px 0 0; }
   .detail dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; font-size: 13px; }
   .detail dt { color: var(--muted); } .detail dd { margin: 0; text-align: right; }
   .howto ol { margin: 0; padding-left: 18px; color: var(--muted); font-size: 13px; }
+  .console-box { display: flex; gap: 12px; align-items: center; }
+  .console-box .qr { background: #fff; padding: 6px; border-radius: 6px; line-height: 0; }
+  .console-box .qr svg { width: 112px; height: 112px; }
+  .console-box a { color: var(--accent); }
   .legend { display: flex; flex-wrap: wrap; gap: 10px; font-size: 12px; color: var(--muted); }
   .legend span::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; background: var(--c); }
   .cleared { font-size: 12px; color: var(--muted); margin-top: 6px; }
@@ -59,6 +73,7 @@
   <div class="counters">
     <div class="counter attack">Attacks<b id="c-attack">0</b></div>
     <div class="counter fault">Faults<b id="c-fault">0</b></div>
+    <div class="counter inc">Incidents<b id="c-inc">0</b></div>
     <div class="counter degraded">Degraded GPS<b id="c-degraded">0</b></div>
     <div class="counter">Cars<b id="c-cars">0</b></div>
   </div>
@@ -73,6 +88,10 @@
       <h2>Security <span class="n" id="n-security">0 active</span></h2>
       <div id="list-security"><div class="empty">No attacks right now.</div></div>
     </section>
+    <section class="panel incidents">
+      <h2>Fleet incidents <span class="n" id="n-inc">0 open</span></h2>
+      <div id="list-inc"><div class="empty">No fleet incidents. Cars attacked together, and jamming, appear here as one incident.</div></div>
+    </section>
     <section class="panel maintenance">
       <h2>Maintenance <span class="n" id="n-maint">0 active</span></h2>
       <div id="list-maint"><div class="empty">No sensor faults right now.</div></div>
@@ -81,32 +100,38 @@
       <h2 id="detail-title">Car detail</h2>
       <div id="detail-body" class="empty">Click a car on the map or an alert to see its readings.</div>
     </section>
-    <section class="panel">
-      <h2>Incidents</h2>
-      <div class="empty">Regional incidents appear here once the fleet correlator is running.</div>
+    <section class="panel" id="console-panel" style="display:none">
+      <h2>Attack console</h2>
+      <div class="console-box">
+        <div class="qr" id="qr"></div>
+        <div class="empty">Scan to attack a car from your phone (PIN required), or <a id="console-link" href="console" target="_blank" rel="noopener">open the console</a>.
+          Try <b>pair</b>: two cars freeze at the same moment, one broken receiver and one spoofer.</div>
+      </div>
     </section>
     <section class="panel howto">
       <h2>How to test</h2>
       <ol>
         <li>Watch the cars drive on real Pune roads.</li>
-        <li>Launch an attack on any car (simulator command, e.g. <code>attack V07 jump</code>).</li>
+        <li>Launch an attack from the attack console (or the simulator: <code>attack V07 jump</code>).</li>
         <li>See it flagged here with the reasons, and how fast it was caught.</li>
-        <li>Broken sensors go to Maintenance; only attacks reach Security.</li>
+        <li>Broken sensors go to Maintenance; only attacks reach Security. Suspicious cars are challenged for extra readings.</li>
       </ol>
     </section>
     <section class="panel">
       <div class="legend">
         <span style="--c: var(--ok)">Normal</span><span style="--c: var(--degraded)">Degraded GPS</span>
         <span style="--c: var(--fault)">Sensor fault</span><span style="--c: var(--attack)">Attack</span>
-        <span style="--c: var(--dq)">Data quality</span>
+        <span style="--c: var(--jam)">Jamming</span><span style="--c: var(--dq)">Data quality</span>
       </div>
+      <div class="cleared">Map data © OpenStreetMap contributors · tiles © CARTO · Leaflet. Cell towers are synthetic. Measured on simulated data.</div>
     </section>
   </aside>
 </main>
 <script src="static/vendor/leaflet/leaflet.js"></script>
+<script src="static/vendor/qrcode/qrcode.js"></script>
 <script>
 (() => {
-  const COLORS = { normal: "#3fb950", degraded: "#8b949e", fault: "#d29922", attack: "#f85149", dq: "#58a6ff" };
+  const COLORS = { normal: "#3fb950", degraded: "#8b949e", fault: "#d29922", attack: "#f85149", dq: "#58a6ff", jam: "#bc8cff" };
   // Plain-language names for the detector's signal codes (signals_triggered) and data-quality codes.
   const REASONS = {
     position_jump: "GPS jumped further than the wheels moved",
@@ -119,20 +144,26 @@
     jump_while_stopped: "GPS jumped while the car was stopped",
     off_road: "Off the mapped road",
     altitude_mismatch: "Altitude doesn't match the terrain",
+    engine_vs_gps: "Engine idling and wheels still, GPS says moving",
+    osnma_lost: "Galileo authentication (OSNMA) lost",
+    challenge_failed: "Failed a challenge: its own cell readings contradict its GPS",
+    challenge_unanswered: "Didn't answer two challenges",
     gps_frozen: "GPS position frozen",
     gps_dropout: "GPS fix lost",
     tyre_pressure_loss: "Tyre pressure dropping",
-    duplicate: "Duplicate message",
+    fuel_loss: "Fuel dropping faster than driving explains (leak or theft)",
+    duplicate: "Duplicate message", duplicate_msg_id: "Duplicate message",
     can_missing: "Vehicle (CAN) data missing", gps_missing: "GPS block missing",
     imu_missing_or_invalid: "Motion sensor data missing or invalid",
     ts_missing_or_not_int: "Timestamp missing or wrong type", ts_out_of_range: "Timestamp out of range",
     gps_position_invalid: "GPS position invalid", gps_speed_invalid: "GPS speed invalid",
     gps_heading_invalid: "GPS heading invalid", gps_altitude_invalid: "GPS altitude invalid",
-    gps_fix_invalid: "GPS fix flag invalid", wheel_speed_invalid: "Wheel speed invalid",
-    odometer_invalid: "Odometer invalid", rpm_invalid: "Engine RPM invalid", tyres_invalid: "Tyre data invalid",
-    msg_id_invalid: "Message id invalid", seq_invalid: "Sequence number invalid", cell_invalid: "Cell data invalid",
-    seq_restart: "Message counter restarted", odometer_backwards: "Odometer ran backwards",
+    gps_fix_invalid: "GPS fix flag invalid", gps_signal_invalid: "GPS signal values invalid",
+    wheel_speed_invalid: "Wheel speed invalid", odometer_invalid: "Odometer invalid", rpm_invalid: "Engine RPM invalid",
+    tyres_invalid: "Tyre data invalid", msg_id_invalid: "Message id invalid", seq_invalid: "Sequence number invalid",
+    cell_invalid: "Cell data invalid", seq_restart: "Message counter restarted", odometer_backwards: "Odometer ran backwards",
   };
+  const INC_NAMES = { regional_spoof: "Regional spoofing", single_spoof: "Single-car spoofing", suspected_jamming: "Suspected jamming" };
   const plain = (code) => REASONS[code] || String(code).replace(/_/g, " ");
   const cat = (label) => {
     const l = String(label || "").toLowerCase();
@@ -145,10 +176,10 @@
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const fmt = (v, d = 1, unit = "") => (v === null || v === undefined || Number.isNaN(v)) ? "not reported" : `${Number(v).toFixed(d)}${unit}`;
   const ago = (ts) => { const s = Math.max(0, Math.round(Date.now() / 1000 - ts)); return s < 60 ? `${s} s ago` : `${Math.round(s / 60)} min ago`; };
+  const base = location.pathname.endsWith("/") ? location.pathname : location.pathname + "/";
 
   const map = L.map("map", { zoomControl: true }).setView([18.52, 73.86], 11);
   const OSM_ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
-  // Tile providers in order. If one keeps failing (blocked DNS, offline), switch to the next.
   const TILES = [
     { url: "https://{s}.basemap.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", opts: { subdomains: "abcd", attribution: OSM_ATTR + ' &copy; <a href="https://carto.com/attributions">CARTO</a>' }, darken: false },
     { url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png", opts: { attribution: OSM_ATTR }, darken: true },
@@ -169,14 +200,21 @@
   useTiles(0);
 
   const vehicles = new Map(), markers = new Map(), trails = new Map(), alerts = new Map();
+  const incidents = new Map(), reports = new Map(), upgrades = new Map(), challenges = new Map(), evidence = new Map();
+  const incLayers = new Map();
   let selected = null, fitted = false, lastMsg = 0, cleared = [], events = [], demo = false;
-  const EVENT_SHOW_S = 300;   // a reset event stays on screen this long
+  const EVENT_SHOW_S = 300, INC_SHOW_CLOSED_S = 120;
+
+  const openInc = () => [...incidents.values()].filter((i) => i.state !== "closed");
+  const jammedCars = () => new Set(openInc().filter((i) => i.type === "suspected_jamming").flatMap((i) => i.vehicles));
+  const upgradedTo = (alertId) => [...upgrades.values()].find((u) => u.to_alert_id === alertId);
 
   function activeCat(vid) {
+    if (jammedCars().has(vid)) return "jam";
     let best = null;
     for (const a of alerts.values()) {
       if (a.vehicle !== vid) continue;
-      const c = cat(a.label);
+      const c = upgrades.has(a.alert_id) ? "attack" : cat(a.label);
       if (c === "attack") return "attack";
       if (c === "fault" || (c === "dq" && best !== "fault")) best = c;
     }
@@ -203,7 +241,7 @@
       markers.set(vid, m);
     }
     m.setLatLng([v.lat, v.lon]);
-    m.setStyle({ fillColor: color, radius: c === "attack" ? 10 : 7 });
+    m.setStyle({ fillColor: color, radius: c === "attack" || c === "jam" ? 10 : 7 });
     let t = trails.get(vid);
     if (!t) { t = L.polyline([], { weight: 2, opacity: 0.55 }).addTo(map); trails.set(vid, t); }
     t.setStyle({ color });
@@ -217,16 +255,37 @@
     t.setLatLngs(pts);
   }
 
+  function challengeChip(vid) {
+    const v = vehicles.get(vid), list = challenges.get(vid) || [];
+    const st = v && v.challenge && v.challenge.state;
+    const last = list[0];
+    if (st === "verifying") return '<span class="chip verifying">verifying: challenge sent</span>';
+    if (last && Date.now() / 1000 - last.ts < 300) {
+      const cls = last.result === "failed" ? "failed" : last.result === "passed" ? "passed" : "other";
+      const txt = last.result === "failed" ? "challenge failed" : last.result === "passed" ? "challenge passed" : `challenge ${last.result.replace(/_/g, " ")}`;
+      return `<span class="chip ${cls}" title="${esc(last.detail)}">${esc(txt)}</span>`;
+    }
+    return "";
+  }
+
+  function timing(a) {
+    if (a.ttd_s !== null && a.ttd_s !== undefined) return `<span class="caught">caught ${Math.round(a.ttd_s)} s after launch</span>`;
+    return esc(`since ${ago(a.first_ts || a.ts)}`);
+  }
+
   function alertCard(a) {
-    const c = cat(a.label), pct = a.confidence === null ? 0 : Math.round(a.confidence * 100);
-    const reasons = (a.reasons || []).map(plain).join(" · ") || esc(a.summary) || "No reasons reported";
-    const ttd = a.ttd_s !== null && a.ttd_s !== undefined ? `caught in ${Math.round(a.ttd_s)} s` : `since ${ago(a.first_ts || a.ts)}`;
+    const c = upgrades.has(a.alert_id) ? "attack" : cat(a.label), pct = a.confidence === null ? 0 : Math.round(a.confidence * 100);
+    const rs = (a.reasons || []).map(plain);
+    const reasons = rs.length ? rs.slice(0, 4).join(" · ") + (rs.length > 4 ? ` · +${rs.length - 4} more` : "") : (a.summary || "No reasons reported");
+    const up = upgradedTo(a.alert_id);
+    const fromUp = upgrades.get(a.alert_id);
     return `<div class="alert" data-vid="${esc(a.vehicle)}">
-      <div class="top"><span class="car">${esc(a.vehicle)} · ${esc(String(a.label).replace(/_/g, " "))}</span>
-      <span class="meta">${esc(ttd)}</span></div>
+      <div class="top"><span class="car">${esc(a.vehicle)} · ${esc(String(a.label).replace(/_/g, " "))}${challengeChip(a.vehicle)}</span>
+      <span class="meta">${timing(a)}</span></div>
       <div class="bar"><i style="width:${pct}%;background:${COLORS[c]}"></i></div>
-      <div class="reasons">${esc(reasons)}</div>
-      ${a.summary && (a.reasons || []).length ? `<div class="meta">${esc(a.summary)}</div>` : ""}
+      <div class="reasons" title="${esc(a.summary)}">${esc(reasons)}</div>
+      ${up ? `<div class="note">Started as a maintenance alert ${Math.round(up.after_s || 0)} s earlier: upgraded to attack.</div>` : ""}
+      ${fromUp ? `<div class="note">Re-classified: part of an attack on this car.</div>` : ""}
       <div class="meta">confidence ${a.confidence === null ? "not reported" : pct + "%"} · <span class="tag">${esc(a.state)}</span></div>
     </div>`;
   }
@@ -241,48 +300,133 @@
     </div>`;
   }
 
+  function jamCard(i) {
+    return `<div class="alert" data-inc="${esc(i.incident_id)}">
+      <div class="top"><span class="car" style="color:var(--jam)">Suspected jamming · ${esc(i.vehicles.join(", "))}</span>
+      <span class="meta">${i.ttd_s != null ? `<span class="caught">caught ${Math.round(i.ttd_s)} s after launch</span>` : esc("since " + ago(i.started_at))}</span></div>
+      <div class="reasons">${esc(i.summary)}</div>
+    </div>`;
+  }
+
+  function incCard(i) {
+    const col = i.type === "suspected_jamming" ? COLORS.jam : COLORS.attack;
+    const rep = reports.get(i.incident_id);
+    const wit = (i.witnesses || []).length ? `<div class="meta">Healthy witnesses: ${esc(i.witnesses.join(", "))}</div>` : "";
+    const ev = (i.evidence || []).length ? `<details><summary>Evidence (${i.evidence.length})</summary><pre>${esc(i.evidence.join("\n"))}</pre></details>` : "";
+    const rp = rep ? `<details><summary>Incident report (${esc(rep.generator === "llm" ? "AI-written" : "template")})</summary><pre>${esc(rep.text)}</pre></details>` : "";
+    const when = i.state === "closed" ? "closed" : (i.ttd_s != null ? `<span class="caught">caught ${Math.round(i.ttd_s)} s after launch</span>` : esc("since " + ago(i.started_at)));
+    return `<div class="alert" data-inc="${esc(i.incident_id)}">
+      <div class="top"><span class="car" style="color:${col}">${esc(INC_NAMES[i.type] || i.type)} · ${esc((i.all_vehicles || i.vehicles).join(", "))}</span>
+      <span class="meta">${when}</span></div>
+      <div class="reasons">${esc(i.summary)}</div>
+      ${i.collapsed ? '<div class="note">Reported positions collapsed onto one point: one transmitter, many victims.</div>' : ""}
+      ${wit}${ev}${rp}
+    </div>`;
+  }
+
+  function renderIncidentLayers() {
+    const nowS = Date.now() / 1000;
+    for (const [iid, layers] of incLayers) {
+      const i = incidents.get(iid);
+      if (!i || (i.state === "closed" && nowS - i.ts > INC_SHOW_CLOSED_S)) { layers.forEach((l) => map.removeLayer(l)); incLayers.delete(iid); }
+    }
+    for (const i of incidents.values()) {
+      if (!i.center || (i.state === "closed" && nowS - i.ts > INC_SHOW_CLOSED_S)) continue;
+      const old = incLayers.get(i.incident_id);
+      if (old) old.forEach((l) => map.removeLayer(l));
+      const col = i.type === "suspected_jamming" ? COLORS.jam : COLORS.attack;
+      const faded = i.state === "closed";
+      const ls = [];
+      const label = i.type === "suspected_jamming" ? "estimated jammer area" : "estimated transmitter area";
+      ls.push(L.circle([i.center.lat, i.center.lon], { radius: i.radius_m || 500, color: col, weight: 2, dashArray: "6 6",
+        fillColor: col, fillOpacity: faded ? 0.03 : 0.10, opacity: faded ? 0.4 : 0.9 })
+        .bindTooltip(`${INC_NAMES[i.type] || i.type}: ${label}`, { sticky: true }).addTo(map));
+      if (i.type !== "single_spoof") {
+        ls.push(L.circleMarker([i.center.lat, i.center.lon], { radius: 5, color: col, fillColor: col, fillOpacity: 1 })
+          .bindTooltip(label).addTo(map));
+      }
+      if (i.collapsed && i.reported_center) {
+        ls.push(L.circleMarker([i.reported_center.lat, i.reported_center.lon], { radius: 8, color: col, weight: 2, fill: false })
+          .bindTooltip("where the victims were told they are").addTo(map));
+        ls.push(L.polyline([[i.center.lat, i.center.lon], [i.reported_center.lat, i.reported_center.lon]],
+          { color: col, weight: 1, dashArray: "3 6", opacity: 0.8 }).addTo(map));
+      }
+      if (!faded) for (const w of i.witnesses || []) {
+        const v = vehicles.get(w);
+        if (v && v.lat !== null) ls.push(L.circleMarker([v.lat, v.lon], { radius: 13, color: COLORS.normal, weight: 2, fill: false, opacity: 0.8 })
+          .bindTooltip(`${w}: healthy witness, sees nothing unusual`).addTo(map));
+      }
+      incLayers.set(i.incident_id, ls);
+    }
+  }
+
   function renderLists() {
     const all = [...alerts.values()].sort((x, y) => (y.ts || 0) - (x.ts || 0));
+    const jam = jammedCars();
     const sec = all.filter((a) => cat(a.label) === "attack");
-    const maint = all.filter((a) => cat(a.label) !== "attack");
+    const maint = all.filter((a) => cat(a.label) !== "attack" && !upgrades.has(a.alert_id)
+      && !(jam.has(a.vehicle) && (a.reasons || []).includes("gps_dropout")));
     const nowS = Date.now() / 1000;
     const recent = events.filter((e) => nowS - e.ts < EVENT_SHOW_S);
     const susp = recent.filter((e) => e.suspicious);
-    const secHtml = sec.map(alertCard).join("") + susp.map(eventCard).join("");
+    const jams = openInc().filter((i) => i.type === "suspected_jamming");
+    const secHtml = jams.map(jamCard).join("") + sec.map(alertCard).join("") + susp.map(eventCard).join("");
     document.getElementById("list-security").innerHTML = secHtml || '<div class="empty">No attacks right now.</div>';
     const plainResets = recent.filter((e) => !e.suspicious);
     const resetHtml = plainResets.length ? `<div class="cleared">Device restarts: ${[...new Set(plainResets.map((e) => e.vehicle))].slice(0, 8).map(esc).join(", ")} (state rebuilt, warming up)</div>` : "";
     const clearedHtml = cleared.length ? `<div class="cleared">Recently cleared: ${cleared.slice(0, 5).map((a) => esc(a.vehicle) + " " + esc(String(a.label).replace(/_/g, " "))).join(", ")}</div>` : "";
     document.getElementById("list-maint").innerHTML = (maint.length ? maint.map(alertCard).join("") : '<div class="empty">No sensor faults right now.</div>') + resetHtml + clearedHtml;
-    document.getElementById("n-security").textContent = `${sec.length + susp.length} active`;
+    document.getElementById("n-security").textContent = `${sec.length + susp.length + jams.length} active`;
     document.getElementById("n-maint").textContent = `${maint.length} active`;
-    document.querySelectorAll(".alert").forEach((el) => el.addEventListener("click", () => select(el.dataset.vid, true)));
+    const incs = [...incidents.values()].filter((i) => i.state !== "closed" || nowS - i.ts < 600)
+      .sort((x, y) => (x.state === "closed") - (y.state === "closed") || y.ts - x.ts);
+    document.getElementById("list-inc").innerHTML = incs.length ? incs.map(incCard).join("")
+      : '<div class="empty">No fleet incidents. Cars attacked together, and jamming, appear here as one incident.</div>';
+    document.getElementById("n-inc").textContent = `${openInc().length} open`;
+    document.querySelectorAll("[data-vid]").forEach((el) => el.addEventListener("click", () => select(el.dataset.vid, true)));
+    document.querySelectorAll("[data-inc]").forEach((el) => el.addEventListener("click", (ev) => {
+      if (ev.target.closest("details")) return;
+      const i = incidents.get(el.dataset.inc);
+      if (i && i.center) map.flyTo([i.center.lat, i.center.lon], 13);
+    }));
     const cats = [...vehicles.keys()].map(carCat);
-    document.getElementById("c-attack").textContent = new Set(sec.map((a) => a.vehicle)).size;
+    document.getElementById("c-attack").textContent = cats.filter((c) => c === "attack").length;
     document.getElementById("c-fault").textContent = new Set(maint.filter((a) => cat(a.label) === "fault").map((a) => a.vehicle)).size;
     document.getElementById("c-degraded").textContent = cats.filter((c) => c === "degraded").length;
+    document.getElementById("c-inc").textContent = openInc().length;
     document.getElementById("c-cars").textContent = vehicles.size;
+    renderIncidentLayers();
   }
 
   function renderDetail() {
     if (!selected) return;
     const v = vehicles.get(selected) || {}, c = carCat(selected);
     const carAlerts = [...alerts.values()].filter((a) => a.vehicle === selected);
-    document.getElementById("detail-title").innerHTML = `${esc(selected)} <span class="tag" style="color:${COLORS[c]}">${esc(c === "dq" ? "data quality" : c)}</span>`;
+    document.getElementById("detail-title").innerHTML = `${esc(selected)} <span class="tag" style="color:${COLORS[c]}">${esc(c === "dq" ? "data quality" : c === "jam" ? "jammed" : c)}</span>${challengeChip(selected)}`;
     const row = (k, val) => `<dt>${k}</dt><dd>${val}</dd>`;
-    document.getElementById("detail-body").className = "";
     const road = v.on_structure ? "on a bridge / flyover" : v.unmapped_road ? "road not in map"
       : (v.road_dist_m !== null && v.road_dist_m !== undefined && v.road_dist_m >= 299) ? "over 300 m" : fmt(v.road_dist_m, 0, " m");
+    const pct = (x) => (x === null || x === undefined) ? "not reported" : `${Math.round(x * 100)}%`;
+    const osn = { authenticated: "authenticated", not_authenticated: "NOT authenticated", not_supported: "receiver not capable" }[v.osnma] || "not reported";
+    const ch = (challenges.get(selected) || []).slice(0, 3).map((x) => `${ago(x.ts)}: ${x.result.replace(/_/g, " ")} - ${x.detail}`);
+    const fx = (evidence.get(selected) || []).slice(0, 2).map((x) => `${ago(x.ts)}: ${x.detail}`);
+    document.getElementById("detail-body").className = "";
     document.getElementById("detail-body").innerHTML = `<dl>
       ${row("Route", esc(v.route ?? "not reported"))}
+      ${row("Position trust", pct(v.trust))}${row("Sensor health", pct(v.health))}
       ${row("GPS speed", fmt(v.gps_speed, 1, " km/h"))}${row("Wheel speed", fmt(v.wheel_speed, 1, " km/h"))}
+      ${row("Engine", fmt(v.rpm, 0, " rpm"))}${row("Fuel", fmt(v.fuel_l, 1, " L"))}
       ${row("GPS vs wheel track", fmt(v.dr_residual_m, 0, " m"))}${row("Distance from road", road)}
       ${row("Altitude difference", fmt(v.alt_dev_m, 0, " m"))}${row("Distance to serving tower", fmt(v.tower_dist_m, 0, " m"))}
       ${row("Clock offset", fmt(v.clock_dev_ms, 0, " ms"))}${row("Signal strength", fmt(v.cn0, 1, " dB-Hz"))}
       ${row("HDOP", fmt(v.hdop, 1))}${row("Satellites", fmt(v.sats, 0))}
+      ${row("Galileo OSNMA", esc(osn))}
       ${row("Serving tower", esc(v.tower ?? "not reported"))}
       ${row("Last update", v.ts ? ago(v.ts) : "never")}${v.warmup ? row("Note", "warming up after start") : ""}
-    </dl>${carAlerts.length ? `<div style="margin-top:8px">${carAlerts.map(alertCard).join("")}</div>` : ""}`;
+      ${v.degraded_unverified ? row("Note", "bad signal claimed but not backed by the signal: checks stay on") : ""}
+    </dl>${ch.length ? `<details open><summary>Challenges</summary><pre>${esc(ch.join("\n"))}</pre></details>` : ""}
+      ${fx.length ? `<details open><summary>Fleet evidence</summary><pre>${esc(fx.join("\n"))}</pre></details>` : ""}
+      ${carAlerts.length ? `<div style="margin-top:8px">${carAlerts.map(alertCard).join("")}</div>` : ""}`;
   }
 
   function select(vid, pan = false) {
@@ -297,8 +441,8 @@
     drawCar(v.vehicle);
     addTrailPoint(v.vehicle, v.lat, v.lon);
     if (!fitted && markers.size >= 3) {
-      fitted = true;
-      map.fitBounds(L.featureGroup([...markers.values()]).getBounds().pad(0.2));
+      fitted = true;                       // wait for the rest of the fleet, then fit them all once
+      setTimeout(() => map.fitBounds(L.featureGroup([...markers.values()]).getBounds().pad(0.1)), 2500);
     }
   }
 
@@ -320,9 +464,20 @@
     document.getElementById("conn-text").textContent = text;
   }
 
+  function showConsole(enabled) {
+    const panel = document.getElementById("console-panel");
+    panel.style.display = enabled ? "block" : "none";
+    if (!enabled || document.getElementById("qr").childElementCount) return;
+    const url = `${location.origin}${base}console`;
+    document.getElementById("console-link").href = url;
+    try {
+      const qr = qrcode(0, "M"); qr.addData(url); qr.make();
+      document.getElementById("qr").innerHTML = qr.createSvgTag({ cellSize: 3, margin: 0, scalable: true });
+    } catch (e) { document.getElementById("qr").textContent = ""; }
+  }
+
   function connect() {
     // Relative to the page, so it also works under the Condense ingress path (e.g. https://host/some/path/).
-    const base = location.pathname.endsWith("/") ? location.pathname : location.pathname + "/";
     const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${base}ws`);
     ws.onopen = () => setConn(true, "Live");
     ws.onclose = () => { setConn(false, "Reconnecting…"); setTimeout(connect, 2000); };
@@ -332,16 +487,27 @@
       if (msg.type === "snapshot") {
         demo = !!msg.demo;
         document.getElementById("banner-demo").style.display = demo ? "block" : "none";
-        alerts.clear();
+        showConsole(!!msg.console);
+        alerts.clear(); incidents.clear(); reports.clear(); upgrades.clear(); challenges.clear(); evidence.clear();
         (msg.vehicles || []).forEach(onState);
         Object.entries(msg.trails || {}).forEach(([vid, pts]) => { const t = trails.get(vid); if (t) t.setLatLngs(pts); });
         (msg.alerts || []).forEach((a) => alerts.set(a.alert_id, a));
+        (msg.incidents || []).forEach((i) => incidents.set(i.incident_id, i));
+        (msg.reports || []).forEach((r) => reports.set(r.incident_id, r));
+        (msg.upgrades || []).forEach((u) => upgrades.set(u.from_alert_id, u));
+        Object.entries(msg.challenges || {}).forEach(([vid, l]) => challenges.set(vid, l));
+        Object.entries(msg.evidence || {}).forEach(([vid, l]) => evidence.set(vid, l));
         cleared = msg.cleared || [];
         events = msg.events || [];
         [...vehicles.keys()].forEach(drawCar);
       } else if (msg.type === "state") onState(msg.v);
       else if (msg.type === "alert") onAlert(msg.a);
       else if (msg.type === "event") { events.unshift(msg.e); events = events.slice(0, 30); }
+      else if (msg.type === "incident") { incidents.set(msg.i.incident_id, msg.i); msg.i.vehicles.forEach(drawCar); }
+      else if (msg.type === "report") reports.set(msg.r.incident_id, msg.r);
+      else if (msg.type === "upgrade") { upgrades.set(msg.u.from_alert_id, msg.u); drawCar(msg.u.vehicle); }
+      else if (msg.type === "challenge") { const l = challenges.get(msg.c.vehicle) || []; l.unshift(msg.c); challenges.set(msg.c.vehicle, l.slice(0, 5)); }
+      else if (msg.type === "evidence") { const l = evidence.get(msg.x.vehicle) || []; l.unshift(msg.x); evidence.set(msg.x.vehicle, l.slice(0, 5)); }
       scheduleRender();
     };
   }
@@ -349,8 +515,7 @@
   setInterval(() => {
     const stale = lastMsg && Date.now() - lastMsg > 15000;
     document.getElementById("banner-stale").style.display = stale ? "block" : "none";
-    if (selected) renderDetail();
-    scheduleRender();          // reset events age out
+    scheduleRender();          // reset events and incidents age out
   }, 2000);
 
   connect();

@@ -16,12 +16,19 @@ All figures are measured on SIMULATED data from simulator/shadowcheck_sim.py.
   T7  main.py commits input only after its outputs are delivered (fake broker: outage
       then recovery, and final rejection). Repeat against the real broker by hand.
   T8  forged lower seq on a car under attack is reported as a suspicious reset
+  T3  HDOP evasion (C3): a spoofer reporting HDOP 2.5 is caught about as often as one that doesn't
+  T9  correlator: regional spoof -> one regional incident; jammer -> suspected_jamming; clean fleet ->
+      no incidents and no handover failures
+  T10 challenge loop: clean fleet spot-checks pass and stay within budget; a jumped car fails
+  T11 "same symptom, two causes": frozen receiver -> maintenance, spoofer freeze -> security
+  T12 fuel leak -> sensor_fault (fuel_loss)
+  T13 attack console: only allow-listed commands get through
   R   simulator restart: no false alerts (restart_test.py)
   E   evaluation: 100% detection, 0 false suspected_attack episodes
-  K   known gap, reported but not failing: HDOP-evasion of stealth attacks (C3)
 """
 import argparse
 import json
+import re
 import os
 import random
 import sys
@@ -31,6 +38,7 @@ sys.path.insert(0, os.path.join(ROOT, "simulator"))
 sys.path.insert(0, os.path.join(ROOT, "transforms", "detector"))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 import shadowcheck_sim as sim                      # noqa: E402
+from challenge import ChallengeManager             # noqa: E402
 from detector import Detector, load_towers         # noqa: E402
 from world import Dem, RoadIndex                   # noqa: E402
 
@@ -57,13 +65,16 @@ def check(name, ok, detail=""):
         FAILS.append(name)
 
 
-def make(world, seed, logs=None):
+def make(world, seed, logs=None, challenges=False):
     fleet = sim.Fleet(argparse.Namespace(per_route=6, seed=seed, auto_rate=0, world=world), NullGT())
-    det = Detector(load_towers(os.path.join(world, "towers.csv")),
+    towers = load_towers(os.path.join(world, "towers.csv"))
+    mgr = ChallengeManager(towers, rng=random.Random(seed), log=lambda s: None) if challenges else None
+    det = Detector(towers,
                    log=(logs.append if logs is not None else (lambda s: None)),
                    roads=RoadIndex.load(os.path.join(world, "roads.json")),
                    dem=Dem.load(os.path.join(world, "elevation.json")),
-                   structures=RoadIndex.load(os.path.join(world, "structures.json")))
+                   structures=RoadIndex.load(os.path.join(world, "structures.json")),
+                   challenges=mgr)
     return fleet, det
 
 
@@ -79,6 +90,8 @@ class Run:
         self.last_arr = 0.0
         self.alerts = []          # (t, vid, label, signals)
         self.resets = []
+        self.challenges = []      # challenge_result events
+        self.events = []          # every other event (for tests that need them)
 
     def feed(self, msgs, base):
         for i, m in enumerate(msgs):
@@ -86,10 +99,17 @@ class Run:
             arr = max(arr, self.last_arr)              # a consumer's clock only moves forward
             self.last_arr = arr
             for ev in self.det.process(m, arr):
-                if ev.get("type") == "alert" and ev["state"] == "active":
+                typ = ev.get("type")
+                if typ == "alert" and ev["state"] == "active":
                     self.alerts.append((self.t, ev["vehicle_id"], ev["label"], tuple(ev["signals_triggered"])))
-                elif ev.get("type") == "device_reset":
+                elif typ == "device_reset":
                     self.resets.append(ev)
+                elif typ == "challenge":
+                    self.fleet.queue_challenge(ev, self.t)     # the car answers over cellular
+                elif typ == "challenge_result":
+                    self.challenges.append(ev)
+                if typ not in ("vehicle_state", "challenge"):
+                    self.events.append(ev)
 
     def step(self, seconds, hold=False):
         for _ in range(int(seconds)):
@@ -361,7 +381,161 @@ def t7(world):
           code == 1 and not failed_batch_acked, f"exit={code} failed_batch_acked={failed_batch_acked}")
 
 
-# ---------------------------------------------------------------- R / E / K
+# ---------------------------------------------------------------- T3 / T9-T13
+
+def t3(world):
+    print("T3 HDOP evasion (C3)")
+    import redteam
+    orig = sim.Vehicle.build
+
+    def build(self, now):
+        out = orig(self, now)
+        if self.event and self.event.get("kind") in sim.STEALTH_KINDS:
+            for m in out:
+                if isinstance(m.get("gps"), dict) and m["gps"].get("fix"):
+                    m["gps"]["hdop"] = 2.5
+        return out
+    for kind in ("stealth_lateral", "stealth_drift"):
+        normal = redteam.run(world, kind, 1.0, 3, 300)
+        sim.Vehicle.build = build
+        try:
+            evasive = redteam.run(world, kind, 1.0, 3, 300)
+        finally:
+            sim.Vehicle.build = orig
+        a = sum(1 for x in normal.values() if x["first"] is not None)
+        b = sum(1 for x in evasive.values() if x["first"] is not None)
+        check(f"{kind} 1.0 m/s: caught {a}/6 normally, {b}/6 with faked HDOP 2.5", b >= a - 2)
+
+
+class Pipeline(Run):
+    """Run + correlator on the detector's output."""
+
+    def __init__(self, fleet, det, seed, world):
+        super().__init__(fleet, det, seed)
+        sys.path.insert(0, os.path.join(ROOT, "transforms", "correlator"))
+        from correlator import Correlator
+        self.cor = Correlator(load_towers(os.path.join(world, "towers.csv")), log=lambda s: None, llm_key="")
+        self.cout = []
+
+    def feed(self, msgs, base):
+        for i, m in enumerate(msgs):
+            arr = base + i * 0.002 if base is not None else self.t + 0.05 + self.rng.uniform(0, 0.8)
+            arr = max(arr, self.last_arr)
+            self.last_arr = arr
+            for ev in self.det.process(m, arr):
+                if ev.get("type") == "challenge":
+                    self.fleet.queue_challenge(ev, self.t)
+                if ev.get("type") == "alert" and ev["state"] == "active":
+                    self.alerts.append((self.t, ev["vehicle_id"], ev["label"], tuple(ev["signals_triggered"])))
+                if ev.get("type") == "challenge_result":
+                    self.challenges.append(ev)
+                self.cout += self.cor.process(ev, arr)
+
+    def incidents(self):
+        last = {}
+        for o in self.cout:
+            if o["type"] == "incident":
+                last[o["incident_id"]] = o
+        return list(last.values())
+
+
+def t9(world):
+    print("T9 fleet correlator")
+    fleet, det = make(world, 3, challenges=True)
+    r = Pipeline(fleet, det, 3, world)
+    r.step(600)
+    check("clean fleet (10 min): no incidents, no handover failures",
+          not r.incidents() and r.cor.stats["handover_failed"] == 0 and r.cor.stats["handover_checks"] > 50,
+          f"incidents={len(r.incidents())} handover={r.cor.stats['handover_checks']}/{r.cor.stats['handover_failed']}")
+    fleet, det = make(world, 5, challenges=True)
+    r = Pipeline(fleet, det, 5, world)
+    r.step(200)
+    msg = fleet.start_regional(fleet.vehicles["V07"], 2500, r.t, duration=90)
+    victims = set(re.findall(r"V\d{2}", msg))
+    r.step(240)                                        # attack 90 s + alert clear + incident close
+    reg = [i for i in r.incidents() if i["kind"] == "regional_spoof"]
+    check("regional spoof -> one regional incident covering the victims",
+          len(reg) == 1 and victims <= set(reg[0]["all_vehicles"]),
+          f"victims={sorted(victims)} incidents={[(i['kind'], i['all_vehicles']) for i in r.incidents()]}")
+    check("regional incident: reported positions collapsed (one transmitter)", bool(reg) and reg[0]["collapsed"])
+    check("regional incident closed with a report",
+          any(o["type"] == "incident_report" and o["incident_id"] == (reg[0]["incident_id"] if reg else None)
+              for o in r.cout))
+    fleet, det = make(world, 5, challenges=True)
+    r = Pipeline(fleet, det, 5, world)
+    r.step(200)
+    msg = fleet.start_jam(fleet.vehicles["V07"], 3000, r.t, duration=80)
+    jammed = set(re.findall(r"V\d{2}", msg))
+    r.step(120)
+    jam = [i for i in r.incidents() if i["kind"] == "suspected_jamming"]
+    check("jammer -> one suspected_jamming incident (not separate receiver faults)",
+          len(jam) == 1 and jammed <= set(jam[0]["all_vehicles"]), f"jammed={sorted(jammed)} got={[i['all_vehicles'] for i in jam]}")
+
+
+def t10(world):
+    print("T10 challenge loop")
+    fleet, det = make(world, 3, challenges=True)
+    r = Run(fleet, det, 3)
+    r.step(900)
+    st = det.challenges.stats
+    results = {c["result"] for c in r.challenges}
+    check("clean fleet (15 min): spot-checks sent, none failed, no alerts",
+          st["spot"] > 10 and st["failed"] == 0 and not r.alerts, f"{st} alerts={len(r.alerts)}")
+    check("budget respected (<= 6/min plus the starting bucket)", st["sent"] <= 6 * 15 + 6, f"sent={st['sent']}")
+    check("spot-check results are passes", results <= {"passed", "no_response", "inconclusive"}, str(results))
+    fleet, det = make(world, 5, challenges=True)
+    r = Run(fleet, det, 5)
+    r.step(200)
+    fleet.start_attack(fleet.vehicles["V07"], "jump", r.t)
+    r.step(60)
+    fails = [c for c in r.challenges if c["vehicle_id"] == "V07" and c["result"] == "failed"]
+    check("jumped car is challenged and fails", bool(fails), str([(c["trigger"], c["result"]) for c in r.challenges][:4]))
+
+
+def t11(world):
+    print("T11 same symptom, two causes")
+    fleet, det = make(world, 5, challenges=True)
+    r = Run(fleet, det, 5)
+    r.step(200)
+    fleet.start_pair(fleet.vehicles["V03"], fleet.vehicles["V09"], r.t)
+    t0 = r.t
+    r.step(90)
+    lab = lambda v: sorted({l for t, x, l, s in r.alerts if x == v and t >= t0})     # noqa: E731
+    others = sorted({(x, l) for t, x, l, s in r.alerts if t >= t0 and x not in ("V03", "V09")})
+    check("V03 (frozen receiver) -> maintenance only, V09 (spoofer freeze) -> security, nobody else",
+          lab("V03") == ["sensor_fault"] and "suspected_attack" in lab("V09") and not others,
+          f"V03={lab('V03')} V09={lab('V09')} others={others}")
+
+
+def t12(world):
+    print("T12 fuel leak")
+    fleet, det = make(world, 5)
+    r = Run(fleet, det, 5)
+    r.step(200)
+    fleet.start_fault(fleet.vehicles["V12"], "fuel_leak", r.t)
+    t0 = r.t
+    r.step(150)
+    hits = [(round(t - t0), l, s) for t, v, l, s in r.alerts if v == "V12"]
+    check("fuel leak -> sensor_fault (fuel_loss) within 2 minutes",
+          any(l == "sensor_fault" and "fuel_loss" in s and t <= 120 for t, l, s in hits), str(hits[:2]))
+
+
+def t13():
+    print("T13 attack console allow-list")
+    try:
+        sys.path.insert(0, os.path.join(ROOT, "dashboard"))
+        import bridge
+    except ImportError as exc:
+        print(f"  [SKIP] dashboard dependencies not installed ({exc.name})")
+        return
+    ok = ["attack V07 jump", "pair V03 V09", "jam V07", "clear all", "fault V05 fuel_leak"]
+    bad = ["quit", "auto on", "attack V07 jump; clear all", "regional V07 99999", "pair V03 V03",
+           "attack V7 jump", "challenge V07", "x" * 100]
+    check("allowed commands pass", all(bridge.parse_command(c) for c in ok))
+    check("everything else is refused", not any(bridge.parse_command(c) for c in bad))
+
+
+# ---------------------------------------------------------------- R / E
 
 def restart(world, seeds):
     print("R simulator restart")
@@ -387,36 +561,15 @@ def evaluate(world, seeds):
               n == d and false_att == 0)
 
 
-def known_gaps(world):
-    print("K known gap (reported, not failing): HDOP evasion (C3)")
-    import redteam
-    orig = sim.Vehicle.build
-
-    def build(self, now):
-        out = orig(self, now)
-        if self.event and self.event.get("kind") in sim.STEALTH_KINDS:
-            for m in out:
-                if isinstance(m.get("gps"), dict) and m["gps"].get("fix"):
-                    m["gps"]["hdop"] = 2.5
-        return out
-    for kind in ("stealth_lateral", "stealth_drift"):
-        normal = redteam.run(world, kind, 1.0, 3, 300)
-        sim.Vehicle.build = build
-        evasive = redteam.run(world, kind, 1.0, 3, 300)
-        sim.Vehicle.build = orig
-        a = sum(1 for x in normal.values() if x["first"] is not None)
-        b = sum(1 for x in evasive.values() if x["first"] is not None)
-        print(f"  [GAP ] {kind} 1.0 m/s: caught {a}/6 normally, {b}/6 when the attacker reports HDOP 2.5")
-
-
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--world", default=os.path.join(ROOT, "data", "world"))
     ap.add_argument("--quick", action="store_true", help="one seed per test")
-    ap.add_argument("--only", default="", help="comma list: t1,t2,t6,t7,t8,r,e,k")
+    ap.add_argument("--only", default="", help="comma list: t1,t2,t3,t6,t7,t8,t9,t10,t11,t12,t13,r,e")
     args = ap.parse_args()
     seeds = [3] if args.quick else [3, 5]
-    only = set(args.only.split(",")) if args.only else {"t1", "t2", "t6", "t7", "t8", "r", "e", "k"}
+    only = set(args.only.split(",")) if args.only else {"t1", "t2", "t3", "t6", "t7", "t8", "t9", "t10",
+                                                         "t11", "t12", "t13", "r", "e"}
     print("All results below are measured on simulated data.\n")
     if "t1" in only:
         t1(args.world)
@@ -430,10 +583,20 @@ def main():
         t8(args.world)
     if "r" in only:
         restart(args.world, seeds)
+    if "t3" in only:
+        t3(args.world)
+    if "t9" in only:
+        t9(args.world)
+    if "t10" in only:
+        t10(args.world)
+    if "t11" in only:
+        t11(args.world)
+    if "t12" in only:
+        t12(args.world)
+    if "t13" in only:
+        t13()
     if "e" in only:
         evaluate(args.world, seeds)
-    if "k" in only:
-        known_gaps(args.world)
     print(f"\n{'ALL PASSED' if not FAILS else f'{len(FAILS)} FAILED: ' + ', '.join(FAILS)}")
     sys.exit(1 if FAILS else 0)
 

@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ShadowCheck attack console</title>
+<style>
+  :root { --bg: #0f1216; --panel: #171b21; --line: #2a313b; --text: #e6e9ee; --muted: #9aa4b2;
+          --attack: #f85149; --fault: #d29922; --jam: #bc8cff; --ok: #3fb950; --accent: #58a6ff; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 520px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 20px; margin: 4px 0 2px; } .sub { color: var(--muted); font-size: 14px; margin-bottom: 14px; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px; margin-bottom: 12px; }
+  h2 { font-size: 15px; margin: 0 0 10px; }
+  label { display: block; color: var(--muted); font-size: 13px; margin-bottom: 4px; }
+  input, select { width: 100%; padding: 12px; border-radius: 10px; border: 1px solid var(--line); background: #0b0e12; color: var(--text); font-size: 16px; }
+  .row { display: flex; gap: 10px; } .row > div { flex: 1; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  button { padding: 14px 10px; border-radius: 10px; border: 1px solid var(--line); background: #1d222a; color: var(--text); font-size: 15px; font-weight: 600; cursor: pointer; }
+  button:active { transform: scale(.98); }
+  button.a { border-color: #6b2326; } button.f { border-color: #5a4512; } button.j { border-color: #4b3a72; } button.c { border-color: #2c4a2f; }
+  button.wide { grid-column: span 2; }
+  button:disabled { opacity: .5; }
+  .hint { color: var(--muted); font-size: 12.5px; margin-top: 8px; }
+  #result { min-height: 24px; font-size: 14px; } .ok { color: var(--ok); } .err { color: var(--attack); }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1>ShadowCheck attack console</h1>
+  <div class="sub">Launch an attack on a simulated car, then watch the dashboard catch it. <a href="./">Open the dashboard</a></div>
+
+  <section>
+    <div class="row">
+      <div><label for="pin">PIN</label><input id="pin" type="password" inputmode="numeric" autocomplete="off" placeholder="from the presenter"></div>
+      <div><label for="car">Car</label><select id="car"></select></div>
+    </div>
+    <div id="result" style="margin-top:10px"></div>
+  </section>
+
+  <section>
+    <h2>Spoof one car</h2>
+    <div class="grid">
+      <button class="a" data-cmd="attack {car} jump">Jump far away</button>
+      <button class="a" data-cmd="attack {car} drift">Drift away</button>
+      <button class="a" data-cmd="attack {car} freeze">Freeze in place</button>
+      <button class="a" data-cmd="attack {car} clock">Shift its clock</button>
+      <button class="a" data-cmd="attack {car} stealth_drift">Stealth: slide along road</button>
+      <button class="a" data-cmd="attack {car} stealth_lateral">Stealth: push sideways</button>
+    </div>
+    <div class="hint">Stealth attacks look normal on purpose: the dashboard may take a minute or two, and the car gets challenged for extra readings.</div>
+  </section>
+
+  <section>
+    <h2>Fleet-wide</h2>
+    <div class="grid">
+      <button class="a" data-cmd="regional {car}">Spoof every car near it</button>
+      <button class="j" data-cmd="jam {car}">Jam every car near it</button>
+      <button class="j wide" data-cmd="pair {car} {car2}">Same symptom, two causes: freeze both</button>
+    </div>
+    <div style="margin-top:8px"><label for="car2">Second car for "freeze both" (gets the spoofer)</label><select id="car2"></select></div>
+    <div class="hint">"Freeze both": the first car's receiver breaks (normal signal), the second is held by a spoofer. One goes to Maintenance, the other to Security.</div>
+  </section>
+
+  <section>
+    <h2>Break a sensor (not an attack)</h2>
+    <div class="grid">
+      <button class="f" data-cmd="fault {car} gps_dropout">GPS antenna dies</button>
+      <button class="f" data-cmd="fault {car} frozen_gps">GPS receiver freezes</button>
+      <button class="f" data-cmd="fault {car} tyre_leak">Tyre leak</button>
+      <button class="f" data-cmd="fault {car} fuel_leak">Fuel leak / theft</button>
+    </div>
+  </section>
+
+  <section>
+    <div class="grid">
+      <button class="c" data-cmd="clear {car}">Clear this car</button>
+      <button class="c" data-cmd="clear all">Clear everything</button>
+    </div>
+  </section>
+</main>
+<script>
+(() => {
+  const cars = Array.from({ length: 24 }, (_, i) => `V${String(i + 1).padStart(2, "0")}`);
+  for (const id of ["car", "car2"]) {
+    const sel = document.getElementById(id);
+    cars.forEach((c) => { const o = document.createElement("option"); o.value = c; o.textContent = c; sel.appendChild(o); });
+  }
+  document.getElementById("car").value = "V07";
+  document.getElementById("car2").value = "V12";
+  const pin = document.getElementById("pin");
+  try { pin.value = sessionStorage.getItem("sc_pin") || ""; } catch (e) { /* storage unavailable */ }
+  const result = document.getElementById("result");
+  const say = (text, ok) => { result.textContent = text; result.className = ok ? "ok" : "err"; };
+
+  document.querySelectorAll("button[data-cmd]").forEach((b) => b.addEventListener("click", async () => {
+    const car = document.getElementById("car").value, car2 = document.getElementById("car2").value;
+    if (b.dataset.cmd.includes("{car2}") && car === car2) { say("Pick two different cars for 'freeze both'.", false); return; }
+    const command = b.dataset.cmd.replace("{car}", car).replace("{car2}", car2);
+    if (!pin.value) { say("Enter the PIN first.", false); pin.focus(); return; }
+    try { sessionStorage.setItem("sc_pin", pin.value); } catch (e) { /* storage unavailable */ }
+    document.querySelectorAll("button").forEach((x) => { x.disabled = true; });
+    say(`Sending: ${command}…`, true);
+    try {
+      const r = await fetch("api/command", { method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ pin: pin.value, command }) });
+      const data = await r.json().catch(() => ({}));
+      if (r.ok && data.ok) say(data.status === "sent" ? `Sent: ${data.command}. Watch the dashboard.` : `${data.command}: ${data.status}`, data.status === "sent");
+      else say(data.error || `Error ${r.status}`, false);
+    } catch (e) {
+      say("Could not reach the server.", false);
+    } finally {
+      document.querySelectorAll("button").forEach((x) => { x.disabled = false; });
+    }
+  }));
+})();
+</script>
+</body>
+</html>

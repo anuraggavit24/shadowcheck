@@ -49,10 +49,10 @@ ROUTES_SPEC = {
         (18.4529, 73.8652)]},
 }
 
-ATTACK_KINDS = ("drift", "jump", "clock")
+ATTACK_KINDS = ("drift", "jump", "clock", "freeze")
 # adaptive attacker (knows the detector): normal-looking signal, terrain-correct altitude
 STEALTH_KINDS = ("stealth_drift", "stealth_lateral", "hop_reset")
-FAULT_KINDS = ("gps_dropout", "frozen_gps", "tyre_leak")
+FAULT_KINDS = ("gps_dropout", "frozen_gps", "tyre_leak", "fuel_leak")
 DQ_KINDS = ("missing_fields", "bad_values", "bad_types", "duplicate")
 CHALLENGE_KEYS = ("wheel_speed", "odometer", "tower_neighbors", "imu_burst", "fuel", "tyres")
 
@@ -221,6 +221,7 @@ class Vehicle:
         self.sats = rng.randint(9, 13)
         self.hdop = rng.uniform(0.7, 1.2)
         self.cn0 = rng.uniform(38, 43)
+        self.osnma_capable = rng.random() < 0.4   # Galileo OSNMA-capable receiver
         self.seq = 0
         self.lat, self.lon, self.heading = route.at(self.d)
         if self.dir == -1:
@@ -278,6 +279,8 @@ class Vehicle:
         dist_km = self.v * dt / 1000.0
         self.odometer += dist_km * self.odo_scale
         self.fuel = max(0.0, self.fuel - dist_km * (0.065 if hwy else 0.085) - 0.8 / 3600 * dt)
+        if self.event and self.event["kind"] == "fuel_leak":
+            self.fuel = max(0.0, self.fuel - 0.02 * dt)          # ~1.2 L/min: leak or siphoning
 
         heat_target = 0.12 * (self.v * 3.6 / 120.0) ** 2  # ~12% rise at sustained 120 km/h
         self.heat += (heat_target - self.heat) * dt / 600.0
@@ -321,6 +324,10 @@ class Vehicle:
                 rep_alt = ev.get("alt")   # one transmitter: every victim gets the spoofer's altitude
             elif k == "clock":
                 ts_ms += int(ev["skew_ms"] + ev["rate"] * el * 1000)
+            elif k == "freeze":
+                clean_lat, clean_lon = ev["lat"], ev["lon"]       # spoofer pins the car in place
+            elif k == "jam":
+                gps_valid = False                    # jammed: no fix, exactly like a dead receiver
             elif k == "stealth_drift":
                 # slide the fake position along the SAME road: stays on the map, heading consistent
                 la, lo, _ = self.route.at(self.d + self.dir * ev["rate"] * el)
@@ -336,7 +343,7 @@ class Vehicle:
                 clean_lat, clean_lon = offset(self.lat, self.lon, dist * math.cos(ev["dir"]), dist * math.sin(ev["dir"]))
             if k in STEALTH_KINDS and self.dem is not None:
                 rep_alt = self.dem.at(clean_lat, clean_lon)   # attacker looks up terrain
-            if k in ("jump", "drift", "regional"):
+            if k in ("jump", "drift", "regional", "freeze"):
                 cn0 = self.rng.gauss(50.5, 0.4)   # spoofers: strong, unnaturally uniform signal
                 sats = ev["sats"]
                 hdop = 0.6
@@ -377,7 +384,15 @@ class Vehicle:
             if glitch:
                 gb = self.rng.uniform(0, 2 * math.pi)
                 nlat, nlon = offset(nlat, nlon, glitch * math.cos(gb), glitch * math.sin(gb))
-            gps = {"lat": round(nlat, 7), "lon": round(nlon, 7),
+            if not self.osnma_capable:
+                osnma = "not_supported"
+            elif ev and ev["category"] == "attack":
+                osnma = "not_authenticated"
+            elif self.multipath and now < self.mp_until and self.rng.random() < 0.3:
+                osnma = "not_authenticated"                # Galileo satellites blocked in the canyon
+            else:
+                osnma = "authenticated"
+            gps = {"lat": round(nlat, 7), "lon": round(nlon, 7), "osnma": osnma,
                    "speed_kmh": round(max(0.0, gps_speed + self.rng.gauss(0, spd_noise)), 2),
                    "heading_deg": round(self.last_gps_heading, 1),
                    "sats": sats, "hdop": round(hdop, 2), "cn0_dbhz": round(cn0, 1), "fix": True,
@@ -385,7 +400,8 @@ class Vehicle:
         else:
             self.prev_clean = None
             gps = {"lat": None, "lon": None, "speed_kmh": None, "heading_deg": None,
-                   "sats": 0, "hdop": None, "cn0_dbhz": None, "fix": False, "alt_m": None}
+                   "sats": 0, "hdop": None, "cn0_dbhz": None, "fix": False, "alt_m": None,
+                   "osnma": "not_supported" if not self.osnma_capable else "not_authenticated"}
 
         wheel = self.v * 3.6 * self.odo_scale          # wheel-rotation based: shares the tyre error
         dist_t, tower = nearest_towers(self.towers, self.lat, self.lon, 1)[0]  # true position
@@ -401,7 +417,7 @@ class Vehicle:
                     "rpm": int(800 + 25 * wheel + self.rng.gauss(0, 15)),
                     "ignition": True,
                     "odometer_km": round(self.odometer, 3),
-                    "fuel_l": round(self.fuel, 3)},
+                    "fuel_l": round(self.fuel + self.rng.gauss(0, 0.03), 3)},
             "imu": dict(self.imu_hist[-1]) if self.imu_hist else {"accel_long_ms2": 0.0, "yaw_rate_dps": 0.0},
             "tyres_psi": [round(c * (1 + self.heat) - l + self.rng.gauss(0, 0.05), 2)
                           for c, l in zip(self.cold_psi, self.leak)],
@@ -503,6 +519,8 @@ class Fleet:
         elif kind == "clock":
             ev["skew_ms"] = self.rng.choice([-1, 1]) * self.rng.uniform(3000, 30000)
             ev["rate"] = self.rng.uniform(0.0, 0.05)
+        elif kind == "freeze":
+            ev["lat"], ev["lon"] = v.lat, v.lon
         elif kind in STEALTH_KINDS:
             ev["rate"] = rate if rate is not None else self.rng.uniform(0.2, 1.0)
             ev["dir"] = self.rng.uniform(0, 2 * math.pi)
@@ -530,6 +548,31 @@ class Fleet:
                 self._activate(v, ev, source)
                 hit.append(v.id)
         return f"{gid}: regional spoof on {', '.join(hit) if hit else 'no free vehicles in range'}"
+
+    def start_jam(self, center, radius, now, duration=None, source="manual"):
+        """A jammer: every free car within radius loses its GPS fix at once (receivers are fine)."""
+        self.region_seq += 1
+        gid = f"JAM{self.region_seq}"
+        hit = []
+        for v in self.vehicles.values():
+            if v.event is None and haversine(center.lat, center.lon, v.lat, v.lon) <= radius:
+                ev = {"category": "attack", "kind": "jam", "label": "suspected_jamming", "scope": "regional",
+                      "group": gid, "start": now, "end": now + duration if duration else None}
+                self._activate(v, ev, source)
+                hit.append(v.id)
+        return f"{gid}: jamming {', '.join(hit) if hit else 'no free vehicles in range'}"
+
+    def start_pair(self, fault_car, attack_car, now, source="manual"):
+        """Demo: two cars freeze at the same moment. One receiver is broken (normal signal),
+        the other is held by a spoofer (spoofer-strength signal). Same symptom, different cause."""
+        if fault_car is attack_car:
+            return "pair needs two different vehicles"
+        busy = [v.id for v in (fault_car, attack_car) if v.event]
+        if busy:
+            return f"busy: {', '.join(busy)} already has an active event"
+        a = self.start_fault(fault_car, "frozen_gps", now, source=source)
+        b = self.start_attack(attack_car, "freeze", now, source=source)
+        return f"pair: {a}; {b}"
 
     def start_fault(self, v, kind, now, duration=None, source="manual"):
         if v.event:
@@ -722,7 +765,7 @@ def challenge_consumer(conf, topic, group, fleet, stop):
 
 # Commands accepted from CONTROL_TOPIC. quit/exit/help are deliberately absent: a Kafka message
 # must never be able to stop the fleet.
-CONTROL_ALLOWED = {"list", "attack", "regional", "fault", "dq", "clear", "challenge", "auto"}
+CONTROL_ALLOWED = {"list", "attack", "regional", "fault", "dq", "clear", "challenge", "auto", "pair", "jam"}
 CONTROL_MAX_LEN = 200
 
 
@@ -787,9 +830,11 @@ def control_consumer(conf, topic, group, fleet, stop):
 
 HELP = """commands:
   list
-  attack <VID> drift|jump|clock|stealth_drift|stealth_lateral|hop_reset
+  attack <VID> drift|jump|clock|freeze|stealth_drift|stealth_lateral|hop_reset
   regional <VID> [radius_m]          spoof every free car within radius of <VID> (default 2500)
-  fault <VID> gps_dropout|frozen_gps|tyre_leak
+  fault <VID> gps_dropout|frozen_gps|tyre_leak|fuel_leak
+  pair <VID_A> <VID_B>               A: frozen GPS (broken receiver), B: freeze attack, same moment
+  jam <VID> [radius_m]               jammer: every free car within radius loses GPS (default 2500)
   dq <VID> [missing_fields|bad_values|bad_types|duplicate]
   clear <VID>|all
   challenge <VID> wheel_speed,odometer,tower_neighbors,imu_burst,fuel,tyres   (local test)
@@ -828,6 +873,14 @@ def handle_command(fleet, line, stop):
             return f"unknown vehicle {args[0]}"
         if cmd == "attack" and len(args) > 1:
             return fleet.start_attack(v, args[1].lower(), now)
+        if cmd == "pair":
+            if len(args) < 2:
+                return "usage: pair <VID_A> <VID_B>"
+            w = fleet.vehicles.get(args[1].upper())
+            return fleet.start_pair(v, w, now) if w else f"unknown vehicle {args[1]}"
+        if cmd == "jam":
+            radius = float(args[1]) if len(args) > 1 else 2500.0
+            return fleet.start_jam(v, max(100.0, min(radius, 10000.0)), now)
         if cmd == "regional":
             radius = float(args[1]) if len(args) > 1 else 2500.0
             return fleet.start_regional(v, radius, now)

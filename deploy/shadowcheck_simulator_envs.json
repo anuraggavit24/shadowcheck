@@ -18,7 +18,7 @@
     "variable_type": "String",
     "mandatory": true,
     "default_value": "SASL_PLAINTEXT",
-    "about_variable": "Kafka security protocol"
+    "about_variable": "Kafka security protocol (the platform offers SASL_PLAINTEXT)"
   },
   {
     "env_name": "KAFKA_SASL_MECHANISM",
@@ -67,7 +67,7 @@
     "variable_type": "String",
     "mandatory": true,
     "default_value": "team-sentinel_shadowcheck-control",
-    "about_variable": "Attack/fault commands, e.g. 'attack V07 jump'. Create this topic first"
+    "about_variable": "Commands from the attack console. Create this topic first"
   },
   {
     "env_name": "CONTROL_GROUP",
@@ -81,6 +81,6 @@
     "variable_type": "String",
     "mandatory": true,
     "default_value": "0",
-    "about_variable": "Random events per car per second. 0 for recording (only your attacks show)"
+    "about_variable": "Random events per car per second. 0 = only console attacks (use for the video); 0.0005 = something happens every ~80 s for judges browsing on their own"
   }
 ]

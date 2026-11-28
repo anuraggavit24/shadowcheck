@@ -1,8 +1,11 @@
 """
 ShadowCheck detector - Condense custom transform entry point.
 
-Reads vehicle telemetry, runs per-vehicle consistency checks (detector.py) and
-publishes vehicle_state, alert and forwarded challenge_response events.
+Reads vehicle telemetry, runs per-vehicle consistency checks (detector.py) and the
+challenge-response loop (challenge.py), and publishes vehicle_state, alert, device_reset,
+challenge_result (main output), challenge (to the vehicles), and optionally trusted_location
+and quarantine events. With RUN_CORRELATOR=true the fleet correlator runs in the same process
+on the detector's own output (saves a Condense service); otherwise run it as its own app.
 All configuration comes from environment variables - see README / .env.example.
 """
 
@@ -19,9 +22,15 @@ try:  # local runs: read .env next to this file (on Condense, ENVs come from the
 except ImportError:
     pass
 
+import random
+
+from challenge import ChallengeManager
 from detector import Detector, load_towers
 from transport import make_transport
 from world import Dem, RoadIndex
+
+
+DEST = {"challenge": "challenge", "trusted_location": "trusted", "quarantine": "quarantine"}
 
 
 async def run(stop=None):
@@ -39,7 +48,22 @@ async def run(stop=None):
           f"roads={'%d segments' % len(roads.segs) if roads else 'none'}, "
           f"terrain={'yes' if dem else 'none'}, "
           f"bridges/tunnels={'%d segments' % len(structures.segs) if structures else 'none'}", flush=True)
-    det = Detector(towers, log=lambda s: print(s, flush=True), roads=roads, dem=dem, structures=structures)
+    log = lambda s: print(s, flush=True)                                   # noqa: E731
+    challenges = None
+    if os.getenv("CHALLENGES", "on").lower() not in ("off", "false", "0"):
+        challenges = ChallengeManager(
+            towers, budget_per_min=float(os.getenv("CHALLENGE_BUDGET_PER_MIN", "6")),
+            spot_every_s=float(os.getenv("SPOT_CHECK_EVERY_S", "600")), rng=random.Random(), log=log)
+    det = Detector(towers, log=log, roads=roads, dem=dem, structures=structures,
+                   emit_trusted=bool(os.getenv("TRUSTED_TOPIC") or os.getenv("TRUSTED_SUBJECT")),
+                   emit_quarantine=bool(os.getenv("QUARANTINE_TOPIC") or os.getenv("QUARANTINE_SUBJECT")),
+                   challenges=challenges)
+    correlator = None
+    if os.getenv("RUN_CORRELATOR", "false").lower() in ("1", "true", "yes", "on"):
+        sys.path.insert(0, os.path.join(here, "..", "correlator"))
+        from correlator import Correlator                                  # noqa: E402
+        correlator = Correlator(towers, log=log)
+        print("[detector] fleet correlator running in-process", flush=True)
     transport = make_transport()
     await transport.start()
     print(f"[detector] started: {transport.describe()}; {len(towers)} towers", flush=True)
@@ -66,15 +90,25 @@ async def run(stop=None):
             except Exception:                          # noqa: BLE001 - bad bytes, bad JSON, too deep
                 bad_json += 1
                 continue
-            for ev in det.process(msg, now):           # never raises
+            events = det.process(msg, now)             # never raises
+            if correlator is not None:
+                for ev in list(events):
+                    events += correlator.process(ev, now)
+            for ev in events:
                 if ev.get("type") == "vehicle_state" and not publish_state:
                     continue
-                dest = "challenge" if ev.get("type") == "challenge" else "main"
+                dest = DEST.get(ev.get("type"), "main")
                 key = str(ev.get("vehicle_id", "")).encode()
                 await transport.publish(dest, key, json.dumps(ev).encode())
                 if ev.get("type") == "device_reset":
                     print(f"[reset] {ev['vehicle_id']} {ev['reason']} seq {ev['previous_seq']}->{ev['seq']}"
                           f"{' SUSPICIOUS' if ev['suspicious'] else ''}", flush=True)
+                if ev.get("type") == "challenge_result" and ev["result"] != "passed":
+                    print(f"[challenge] {ev['vehicle_id']} {ev['result']} ({ev['trigger']}): {ev['detail']}",
+                          flush=True)
+                if ev.get("type") == "incident":
+                    print(f"[incident] {ev['incident_id'][:8]} {ev['kind']} {ev['state']} "
+                          f"vehicles={ev['vehicles']}", flush=True)
                 if ev.get("type") == "alert":
                     print(f"[alert] {ev['vehicle_id']} {ev['label']} {ev['state']} "
                           f"conf={ev['confidence']} {ev['signals_triggered']}", flush=True)
@@ -100,7 +134,10 @@ async def run(stop=None):
             print(f"[detector] in={s['in']} telemetry={s['telemetry']} dup={s['duplicates']} "
                   f"invalid={s['invalid']} late={s['late']} resets={s['resets']} errors={s['errors']} "
                   f"alerts={s['alerts']} fwd={s['forwarded']} bad_json={bad_json} "
-                  f"delivery_errors={transport.delivery_errors} vehicles={len(det.vehicles)}", flush=True)
+                  f"delivery_errors={transport.delivery_errors} vehicles={len(det.vehicles)}"
+                  + (f" challenges={challenges.stats['sent']} (spot {challenges.stats['spot']}, "
+                     f"failed {challenges.stats['failed']}, budget {challenges.tokens:.1f})" if challenges else ""),
+                  flush=True)
             last_stats = time.time()
     if exit_code == 0:
         await transport.close()

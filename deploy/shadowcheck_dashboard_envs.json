@@ -18,7 +18,7 @@
     "variable_type": "String",
     "mandatory": true,
     "default_value": "SASL_PLAINTEXT",
-    "about_variable": "Kafka security protocol"
+    "about_variable": "Kafka security protocol (the platform offers SASL_PLAINTEXT)"
   },
   {
     "env_name": "KAFKA_SASL_MECHANISM",
@@ -46,7 +46,7 @@
     "variable_type": "String",
     "mandatory": true,
     "default_value": "team-sentinel_shadowcheck-alerts",
-    "about_variable": "Detector output topic to display"
+    "about_variable": "Topic to display"
   },
   {
     "env_name": "KAFKA_GROUP_ID",
@@ -54,6 +54,20 @@
     "mandatory": true,
     "default_value": "team-sentinel_shadowcheck-dashboard",
     "about_variable": "Consumer group (must start with team-sentinel_)"
+  },
+  {
+    "env_name": "CONTROL_TOPIC",
+    "variable_type": "String",
+    "mandatory": true,
+    "default_value": "team-sentinel_shadowcheck-control",
+    "about_variable": "Where the attack console sends commands"
+  },
+  {
+    "env_name": "CONSOLE_PIN",
+    "variable_type": "Password",
+    "mandatory": false,
+    "default_value": "",
+    "about_variable": "PIN for the attack console (6+ digits). Empty = console off"
   },
   {
     "env_name": "PORT",
@@ -67,6 +81,6 @@
     "variable_type": "String",
     "mandatory": true,
     "default_value": "0",
-    "about_variable": "1 = built-in fake fleet, clearly labelled. Keep 0 for the real demo"
+    "about_variable": "1 = built-in fake fleet, clearly labelled. Keep 0"
   }
 ]

@@ -4,7 +4,7 @@
     "variable_type": "String",
     "mandatory": true,
     "default_value": "detector",
-    "about_variable": "Which ShadowCheck part this container runs (simulator|detector|dashboard)"
+    "about_variable": "Which ShadowCheck part this container runs"
   },
   {
     "env_name": "TRANSPORT",
@@ -25,7 +25,7 @@
     "variable_type": "String",
     "mandatory": true,
     "default_value": "SASL_PLAINTEXT",
-    "about_variable": "Kafka security protocol"
+    "about_variable": "Kafka security protocol (the platform offers SASL_PLAINTEXT)"
   },
   {
     "env_name": "KAFKA_SASL_MECHANISM",
@@ -60,20 +60,20 @@
     "variable_type": "String",
     "mandatory": true,
     "default_value": "team-sentinel_shadowcheck-alerts",
-    "about_variable": "Alerts + vehicle_state output topic"
+    "about_variable": "Alerts, vehicle_state, challenge results"
   },
   {
     "env_name": "CHALLENGE_TOPIC",
     "variable_type": "String",
     "mandatory": true,
     "default_value": "team-sentinel_shadowcheck-challenges",
-    "about_variable": "Challenge requests to vehicles"
+    "about_variable": "Challenge requests to the vehicles"
   },
   {
     "env_name": "CONSUMER_GROUP",
     "variable_type": "String",
     "mandatory": true,
-    "default_value": "team-sentinel_shadowcheck-detector-condense",
+    "default_value": "team-sentinel_shadowcheck-detector-v3",
     "about_variable": "Consumer group (must start with team-sentinel_)"
   },
   {
@@ -88,6 +88,48 @@
     "variable_type": "String",
     "mandatory": true,
     "default_value": "true",
-    "about_variable": "Also publish per-message vehicle_state (dashboard needs it)"
+    "about_variable": "Publish per-message vehicle_state (dashboard + correlator need it)"
+  },
+  {
+    "env_name": "CHALLENGES",
+    "variable_type": "String",
+    "mandatory": true,
+    "default_value": "on",
+    "about_variable": "Challenge-response loop: on / off"
+  },
+  {
+    "env_name": "CHALLENGE_BUDGET_PER_MIN",
+    "variable_type": "String",
+    "mandatory": true,
+    "default_value": "6",
+    "about_variable": "Most challenges per minute, whole fleet"
+  },
+  {
+    "env_name": "SPOT_CHECK_EVERY_S",
+    "variable_type": "String",
+    "mandatory": true,
+    "default_value": "600",
+    "about_variable": "Random spot-check about this often per car"
+  },
+  {
+    "env_name": "RUN_CORRELATOR",
+    "variable_type": "String",
+    "mandatory": true,
+    "default_value": "false",
+    "about_variable": "true = run the fleet correlator inside this app (saves a service/draft)"
+  },
+  {
+    "env_name": "TRUSTED_TOPIC",
+    "variable_type": "String",
+    "mandatory": false,
+    "default_value": "",
+    "about_variable": "Optional: topic for trusted_location (position + trust) for other apps"
+  },
+  {
+    "env_name": "QUARANTINE_TOPIC",
+    "variable_type": "String",
+    "mandatory": false,
+    "default_value": "",
+    "about_variable": "Optional: topic for raw telemetry from suspect cars"
   }
 ]

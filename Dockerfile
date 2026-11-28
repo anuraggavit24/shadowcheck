@@ -1,5 +1,5 @@
-# ShadowCheck - one image for all three Condense apps.
-# COMPONENT=simulator|detector|dashboard (set at deploy time) picks what runs; see docker/start.sh.
+# ShadowCheck - one image for all Condense apps.
+# COMPONENT=simulator|detector|correlator|dashboard (set at deploy time) picks what runs; see docker/start.sh.
 # Condense build and app containers cannot reach pypi.org, so every package comes from ./wheels.
 # No credentials or broker addresses are baked in; they all arrive as environment variables.
 FROM python:3.11-slim
@@ -19,6 +19,7 @@ RUN pip install --no-index --find-links=/tmp/deps -r /tmp/deps/requirements.txt 
 COPY simulator/            ./simulator/
 COPY data/world/           ./data/world/
 COPY transforms/detector/  ./transforms/detector/
+COPY transforms/correlator/ ./transforms/correlator/
 COPY dashboard/            ./dashboard/
 COPY docker/start.sh       ./docker/start.sh
 

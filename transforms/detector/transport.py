@@ -58,6 +58,8 @@ class KafkaTransport:
         self.in_topic = env("INPUT_TOPIC", required=True)
         self.out_topic = env("OUTPUT_TOPIC", required=True)
         self.challenge_topic = env("CHALLENGE_TOPIC") or self.out_topic
+        # optional extra outputs; unset = not published
+        self.extra_topics = {"trusted": env("TRUSTED_TOPIC"), "quarantine": env("QUARANTINE_TOPIC")}
         self.consumer = Consumer({**base,
                                   "group.id": env("CONSUMER_GROUP", required=True),
                                   "auto.offset.reset": env("OFFSET_RESET", "latest"),
@@ -96,7 +98,12 @@ class KafkaTransport:
         return out
 
     async def publish(self, dest, key, data):
-        topic = self.challenge_topic if dest == "challenge" else self.out_topic
+        if dest in self.extra_topics:
+            topic = self.extra_topics[dest]
+            if not topic:
+                return
+        else:
+            topic = self.challenge_topic if dest == "challenge" else self.out_topic
         while True:
             try:
                 self.producer.produce(topic, key=key, value=data, callback=self._cb)
@@ -123,6 +130,7 @@ class NatsTransport:
         self.in_subject = env("INPUT_SUBJECT", required=True)        # e.g. shadowcheck.telemetry.>
         self.out_subject = env("OUTPUT_SUBJECT", required=True)      # e.g. shadowcheck.events
         self.challenge_subject = env("CHALLENGE_SUBJECT") or self.out_subject
+        self.extra_subjects = {"trusted": env("TRUSTED_SUBJECT"), "quarantine": env("QUARANTINE_SUBJECT")}
         self.consumer_name = env("CONSUMER_NAME", required=True)
         self.nc = self.js = self.sub = None
         self.delivery_errors = 0
@@ -158,7 +166,12 @@ class NatsTransport:
         return [Incoming(m.data, m.ack) for m in msgs]
 
     async def publish(self, dest, key, data):
-        subject = self.challenge_subject if dest == "challenge" else self.out_subject
+        if dest in self.extra_subjects:
+            subject = self.extra_subjects[dest]
+            if not subject:
+                return
+        else:
+            subject = self.challenge_subject if dest == "challenge" else self.out_subject
         try:
             await self.js.publish(subject, data)       # waits for the JetStream ack
         except Exception as exc:                       # noqa: BLE001

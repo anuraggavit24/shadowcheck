@@ -9,7 +9,10 @@ What the screen shows:
 - **Security panel**: attack alerts only, with confidence, plain-language reasons and time to detect.
 - **Maintenance panel**: sensor faults and data-quality issues, plus recently cleared alerts.
 - **Car detail**: click any car or alert to see GPS speed vs wheel speed, distance from road, altitude difference, signal strength, HDOP, satellites, serving tower and OSNMA status.
-- **Incidents panel**: placeholder until the fleet correlator exists.
+- **Fleet incidents**: regional spoofing and jamming as one incident each, with the zone, estimated
+  transmitter area, healthy witness cars and the incident report.
+- **Attack console** (`/console`, QR code on the dashboard): launch attacks and faults from a phone.
+  Off unless `CONSOLE_PIN` is set; allow-listed commands, rate limits, PIN lockout.
 - A banner when data stops arriving, and a banner whenever demo data is shown.
 
 ## Run on your laptop (Windows PowerShell)
@@ -39,21 +42,17 @@ rising while the simulator runs. If `rejected` rises, the message format doesn't
 
 ## Message types it reads
 
-From the detector's output topic: `vehicle_state` (map + car detail), `alert` (Security / Maintenance,
-with `signals_triggered` shown in plain language and the detector's `reason` sentence), and
-`device_reset` (a reset while the car was under suspicion appears in Security; ordinary restarts are a
-note under Maintenance). `challenge` messages are ignored. All field mapping is in `normalize()`.
+From the alerts topic: `vehicle_state`, `alert`, `device_reset`, `challenge_result` (detector) and
+`incident`, `label_upgrade`, `fleet_evidence`, `incident_report` (correlator). All field mapping is in
+`normalize()`.
 
-## Run with Docker (for an always-on server)
+## Run with Docker
 
-```bash
-docker build -t shadowcheck-dashboard .
-docker run -d --restart unless-stopped -p 8080:8080 --env-file .env shadowcheck-dashboard
-```
-
-Put HTTPS in front of it (for example Caddy) before sharing the link. Never commit `.env`.
+The repo's root `Dockerfile` builds one image for all ShadowCheck apps; run it with
+`COMPONENT=dashboard` (see the main README). Put HTTPS in front of it before sharing the link.
 
 ## Credits
 
 Map data © OpenStreetMap contributors. Map tiles © CARTO. Map library: Leaflet 1.9.4 (BSD-2-Clause),
-bundled in `static/vendor/leaflet/` so the page does not depend on a CDN.
+bundled in `static/vendor/leaflet/` so the page does not depend on a CDN. QR codes:
+qrcode-generator (MIT), bundled in `static/vendor/qrcode/`.

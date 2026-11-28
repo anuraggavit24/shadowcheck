@@ -1,13 +1,15 @@
 """
 ShadowCheck dashboard bridge.
 
-Reads the detector's output topic (vehicle_state + alert messages) from Condense Kafka and pushes it
-to browsers over a WebSocket. Serves the dashboard page itself.
+Reads the detector + correlator output topic from Condense Kafka and pushes it to browsers over
+a WebSocket. Serves the dashboard page and the phone attack console.
 
 - Kafka credentials stay on this server; the browser never sees them.
 - The WebSocket is read-only: anything a browser sends is ignored.
-- Every incoming message goes through normalize(). It reads the ShadowCheck detector's field names
-  first (vehicle_state, alert, device_reset) and falls back to common alternatives.
+- The attack console (/console) only works when CONSOLE_PIN is set. Commands are allow-listed,
+  rate-limited per client, and wrong PINs lock the client out for a while. Accepted commands are
+  published to CONTROL_TOPIC, which the fleet simulator reads.
+- Every incoming message goes through normalize(), which reads ShadowCheck's message types.
 
 Run locally:
     pip install -r requirements.txt
@@ -20,11 +22,13 @@ Try the UI without Kafka:
 from __future__ import annotations
 
 import asyncio
+import hmac
 import json
 import logging
 import math
 import os
 import random
+import re
 import threading
 import time
 import uuid
@@ -33,7 +37,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Optional
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -41,7 +45,7 @@ log = logging.getLogger("shadowcheck.dashboard")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
 # ---------------------------------------------------------------- configuration
-# KAFKA_BOOTSTRAP_SERVERS is accepted too, so all three apps can share one set of variable names.
+# KAFKA_BOOTSTRAP_SERVERS is accepted too, so all apps can share one set of variable names.
 KAFKA_BOOTSTRAP = os.environ.get("KAFKA_BOOTSTRAP") or os.environ.get("KAFKA_BOOTSTRAP_SERVERS", "")
 KAFKA_USERNAME = os.environ.get("KAFKA_USERNAME", "")
 KAFKA_PASSWORD = os.environ.get("KAFKA_PASSWORD", "")
@@ -49,19 +53,22 @@ KAFKA_SECURITY_PROTOCOL = os.environ.get("KAFKA_SECURITY_PROTOCOL", "SASL_PLAINT
 KAFKA_SASL_MECHANISM = os.environ.get("KAFKA_SASL_MECHANISM", "SCRAM-SHA-512")
 KAFKA_CA_FILE = os.environ.get("KAFKA_CA_FILE", "")
 ALERTS_TOPIC = os.environ.get("ALERTS_TOPIC", "team-sentinel_shadowcheck-alerts")
+CONTROL_TOPIC = os.environ.get("CONTROL_TOPIC", "")
 # Reads only new messages and never commits: the dashboard shows live state, not history.
 # Condense requires the team-sentinel_ prefix on consumer groups.
 GROUP_ID = os.environ.get("KAFKA_GROUP_ID") or f"team-sentinel_shadowcheck-dashboard-{uuid.uuid4().hex[:8]}"
 DEMO_FEED = os.environ.get("DEMO_FEED", "0") == "1"
+CONSOLE_PIN = os.environ.get("CONSOLE_PIN", "")
 TRAIL_POINTS = int(os.environ.get("TRAIL_POINTS", "90"))
 RECENT_CLEARED = int(os.environ.get("RECENT_CLEARED", "30"))
 RECENT_EVENTS = int(os.environ.get("RECENT_EVENTS", "30"))
-# message types the detector also writes to this topic that the screen does not use
-IGNORED_TYPES = {"challenge", "challenge_response", "telemetry"}
-LABEL_RANK = ("suspected_attack", "sensor_fault", "data_quality")
 STATIC_DIR = Path(__file__).parent / "static"
 
-# ---------------------------------------------------------------- normalisation (the only place that knows field names)
+# message types on the topic that the screen does not use
+IGNORED_TYPES = {"challenge", "challenge_response", "telemetry", "trusted_location", "quarantine"}
+LABEL_RANK = ("suspected_attack", "sensor_fault", "data_quality")
+
+# ---------------------------------------------------------------- normalisation
 
 
 def _get(d: Any, path: str) -> Any:
@@ -82,9 +89,11 @@ def first(d: dict, *paths: str) -> Any:
 
 
 def _num(v: Any) -> Optional[float]:
+    if isinstance(v, bool):
+        return None
     try:
         f = float(v)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return f if math.isfinite(f) else None
 
@@ -105,111 +114,132 @@ def _kmh(m: dict, kmh_paths: tuple, mps_paths: tuple) -> Optional[float]:
     return v * 3.6 if v is not None else None
 
 
-def _reasons(v: Any) -> list[str]:
-    if v is None:
-        return []
+def _strs(v: Any, n: int = 12, size: int = 200) -> list[str]:
     if isinstance(v, str):
-        return [v]
-    out = []
+        return [v[:size]]
     if isinstance(v, dict):
         v = list(v.keys())
-    for item in v if isinstance(v, list) else []:
-        if isinstance(item, str):
-            out.append(item)
-        elif isinstance(item, dict):
-            out.append(str(first(item, "code", "name", "reason", "check") or json.dumps(item)[:60]))
-    return out[:12]
+    return [str(x)[:size] for x in (v if isinstance(v, list) else []) if isinstance(x, (str, int))][:n]
+
+
+def _str(v: Any, size: int = 200) -> Optional[str]:
+    return v[:size] if isinstance(v, str) else None
+
+
+def _point(v: Any) -> Optional[dict]:
+    if isinstance(v, dict):
+        lat, lon = _num(v.get("lat")), _num(v.get("lon"))
+        if lat is not None and lon is not None and -90 <= lat <= 90 and -180 <= lon <= 180:
+            return {"lat": lat, "lon": lon}
+    return None
 
 
 def kind_of(m: dict) -> str:
     k = str(first(m, "type", "kind", "msg_type", "message_type", "event") or "").lower()
     if k in IGNORED_TYPES:
         return "ignore"
+    for name in ("incident_report", "incident", "label_upgrade", "challenge_result", "fleet_evidence"):
+        if k == name:
+            return name
     if "reset" in k:
         return "reset"
     if "alert" in k:
         return "alert"
     if "state" in k:
         return "state"
-    # No explicit type: a message with a position is a vehicle_state (even if it carries a confidence);
-    # one with reasons or an alert id and no position is an alert.
     if first(m, "lat", "gps.lat", "position.lat", "pos.lat") is not None:
         return "state"
     return "alert" if ("reasons" in m or "alert_id" in m) else "state"
 
 
 def normalize(m: dict) -> Optional[dict]:
-    """Map one detector message to the dashboard's internal shape. Returns None if unusable."""
+    """Map one ShadowCheck message to the dashboard's internal shape. Returns None if unusable."""
+    kind = kind_of(m)
+    if kind == "ignore":
+        return {"kind": "ignore"}
+    ts = _secs(first(m, "ts", "timestamp", "time", "server_ts", "event_ts")) or time.time()
+
+    if kind in ("incident", "incident_report"):
+        iid = _str(m.get("incident_id"), 64)
+        if not iid:
+            return None
+        if kind == "incident_report":
+            return {"kind": "report", "incident_id": iid, "text": _str(m.get("text"), 6000) or "",
+                    "generator": _str(m.get("generator"), 16) or "template", "ts": ts}
+        return {"kind": "incident", "incident_id": iid,
+                "type": _str(m.get("kind"), 32) or "incident",
+                "state": _str(m.get("state"), 16) or "open",
+                "vehicles": _strs(m.get("vehicles"), 30, 32), "all_vehicles": _strs(m.get("all_vehicles"), 30, 32),
+                "witnesses": _strs(m.get("witnesses"), 30, 32),
+                "center": _point(m.get("center")), "radius_m": _num(m.get("radius_m")),
+                "collapsed": bool(m.get("collapsed")), "reported_center": _point(m.get("reported_center")),
+                "summary": _str(m.get("summary"), 400) or "", "evidence": _strs(m.get("evidence"), 30, 300),
+                "started_at": _secs(m.get("started_at")) or ts, "ts": ts}
+
     vid = first(m, "vehicle_id", "vehicle", "vid", "car_id", "device_id", "id")
     if not isinstance(vid, (str, int)) or isinstance(vid, bool) or str(vid).strip() == "":
         return None
     vid = str(vid).strip()[:32]
-    ts = _secs(first(m, "ts", "timestamp", "time", "server_ts", "event_ts")) or time.time()
-    kind = kind_of(m)
 
-    if kind == "ignore":
-        return {"kind": "ignore"}
-
+    if kind == "label_upgrade":
+        return {"kind": "upgrade", "vehicle": vid, "from_alert_id": _str(m.get("from_alert_id"), 64),
+                "to_alert_id": _str(m.get("to_alert_id"), 64), "after_s": _num(m.get("upgraded_after_s")),
+                "reason": _str(m.get("reason")) or "", "ts": ts}
+    if kind == "challenge_result":
+        return {"kind": "challenge", "vehicle": vid, "result": _str(m.get("result"), 16) or "?",
+                "trigger": _str(m.get("trigger"), 24) or "", "detail": _str(m.get("detail"), 300) or "", "ts": ts}
+    if kind == "fleet_evidence":
+        return {"kind": "evidence", "vehicle": vid, "what": _str(m.get("kind"), 32) or "",
+                "detail": _str(m.get("detail"), 300) or "", "ts": ts}
     if kind == "reset":
-        # the vehicle's telematics unit (or the simulator) restarted. Suspicious when the car was
-        # under suspicion at the time: rebooting must not be a way to wipe evidence.
-        return {
-            "kind": "event",
-            "event": "device_reset",
-            "vehicle": vid,
-            "event_id": str(first(m, "msg_id") or f"{vid}:reset:{ts}"),
-            "suspicious": bool(first(m, "suspicious") or False),
-            "reason": str(first(m, "reason") or "reset"),
-            "open_alerts": [str(x) for x in (m.get("open_alerts") or []) if isinstance(x, str)][:6],
-            "ts": ts,
-        }
-
+        return {"kind": "event", "event": "device_reset", "vehicle": vid,
+                "event_id": str(first(m, "msg_id") or f"{vid}:reset:{ts}")[:64],
+                "suspicious": bool(first(m, "suspicious") or False),
+                "reason": str(first(m, "reason") or "reset")[:40],
+                "open_alerts": _strs(m.get("open_alerts"), 6, 40), "ts": ts}
     if kind == "alert":
-        label = str(first(m, "label", "category", "classification", "alert_type") or "unknown")
-        first_ts = _secs(first(m, "active_since", "first_ts", "started_at", "first_seen", "start_ts")) or ts
-        return {
-            "kind": "alert",
-            "vehicle": vid,
-            # Without an id from the detector, one open alert per car and label: repeats update it
-            # instead of piling up as new alerts.
-            "alert_id": str(first(m, "alert_id", "incident_id", "uid") or f"{vid}:{label}"),
-            "label": label,
-            "state": str(first(m, "state", "status", "phase", "lifecycle") or "active").lower(),
-            "confidence": _num(first(m, "confidence", "conf", "score")),
-            "peak": _num(first(m, "peak_confidence")),
-            "reasons": _reasons(first(m, "signals_triggered", "reasons", "evidence", "signals", "checks")),
-            "summary": str(first(m, "reason", "summary", "description") or "")[:200],
-            "ttd_s": _num(first(m, "time_to_detect_s", "ttd_s", "detect_latency_s")),
-            "ts": ts,
-            "first_ts": first_ts,
-        }
+        label = str(first(m, "label", "category", "classification", "alert_type") or "unknown")[:40]
+        return {"kind": "alert", "vehicle": vid,
+                "alert_id": str(first(m, "alert_id", "incident_id", "uid") or f"{vid}:{label}")[:64],
+                "label": label,
+                "state": str(first(m, "state", "status", "phase", "lifecycle") or "active").lower()[:16],
+                "confidence": _num(first(m, "confidence", "conf", "score")),
+                "peak": _num(first(m, "peak_confidence")),
+                "reasons": _strs(first(m, "signals_triggered", "reasons", "evidence", "signals", "checks")),
+                "summary": str(first(m, "reason", "summary", "description") or "")[:300],
+                "ttd_s": _num(first(m, "time_to_detect_s", "ttd_s", "detect_latency_s")),
+                "ts": ts, "first_ts": _secs(first(m, "active_since", "first_ts", "started_at")) or ts}
 
     labels = m.get("labels") if isinstance(m.get("labels"), list) else []
     status = next((lab for lab in LABEL_RANK if lab in labels), None) or \
         first(m, "status", "label", "classification", "health")
     tower = first(m, "tower_id", "cell.tower_id", "cell.id")
+    ch = m.get("challenge") if isinstance(m.get("challenge"), dict) else None
     return {
-        "kind": "state",
-        "vehicle": vid,
+        "kind": "state", "vehicle": vid,
         "route": str(first(m, "route_id") or "")[:16] or None,
         "lat": _num(first(m, "lat", "gps.lat", "position.lat", "pos.lat")),
         "lon": _num(first(m, "lon", "lng", "gps.lon", "gps.lng", "position.lon", "pos.lon")),
-        "status": status,
+        "status": status if isinstance(status, str) else None,
         "degraded": bool(first(m, "gps_degraded", "degraded", "gps.degraded") or False),
+        "degraded_unverified": bool(m.get("gps_degraded_unverified") or False),
         "warmup": bool(first(m, "warmup") or False),
-        # km/h, the unit the detector and the simulator use
         "gps_speed": _kmh(m, ("gps_speed_kmh", "gps.speed_kmh"), ("gps_speed_mps", "gps.speed_mps")),
-        "wheel_speed": _kmh(m, ("wheel_speed_kmh", "can.wheel_speed_kmh"),
-                            ("wheel_speed_mps", "can.wheel_speed_mps")),
+        "wheel_speed": _kmh(m, ("wheel_speed_kmh", "can.wheel_speed_kmh"), ("wheel_speed_mps", "can.wheel_speed_mps")),
         "road_dist_m": _num(first(m, "road_dist_m", "world.road_dist_m")),
         "alt_dev_m": _num(first(m, "alt_dev_m", "world.alt_dev_m")),
         "dr_residual_m": _num(first(m, "dr_residual_m")),
         "tower_dist_m": _num(first(m, "tower_dist_m")),
         "clock_dev_ms": _num(first(m, "clock_dev_ms")),
-        "cn0": _num(first(m, "cn0_dbhz", "gps.cn0_dbhz", "cn0_mean", "gps.cn0_mean", "cn0")),
+        "cn0": _num(first(m, "cn0_dbhz", "gps.cn0_dbhz", "cn0_mean", "cn0")),
         "hdop": _num(first(m, "hdop", "gps.hdop")),
         "sats": _num(first(m, "sats", "gps.sats", "satellites")),
         "tower": str(tower)[:40] if isinstance(tower, (str, int)) else None,
+        "osnma": _str(first(m, "osnma", "gps.osnma"), 24),
+        "trust": _num(m.get("trust")), "health": _num(m.get("health")),
+        "fuel_l": _num(m.get("fuel_l")), "rpm": _num(m.get("rpm")),
+        "challenge": ({"state": _str(ch.get("state"), 16), "detail": _str(ch.get("detail"), 200),
+                       "ts": _secs(ch.get("ts"))} if ch else None),
         "on_structure": bool(first(m, "on_structure") or False),
         "unmapped_road": bool(first(m, "unmapped_road") or False),
         "ts": ts,
@@ -226,43 +256,80 @@ class Hub:
         self.active: dict[str, dict] = {}
         self.cleared: deque = deque(maxlen=RECENT_CLEARED)
         self.events: deque = deque(maxlen=RECENT_EVENTS)
-        self.ignored = 0
+        self.incidents: dict[str, dict] = {}
+        self.reports: dict[str, dict] = {}
+        self.upgrades: dict[str, dict] = {}            # from_alert_id -> upgrade
+        self.challenges: dict[str, deque] = {}         # vehicle -> recent results
+        self.evidence: dict[str, deque] = {}           # vehicle -> recent fleet evidence
+        self.launched: dict[str, tuple] = {}           # vehicle -> (time, command) from the console
         self.clients: set[WebSocket] = set()
         self.queue: Optional[asyncio.Queue] = None
         self.loop: Optional[asyncio.AbstractEventLoop] = None
         self.last_msg = 0.0
-        self.received = 0
-        self.rejected = 0
+        self.received = self.rejected = self.ignored = 0
         self.kafka_status = "not started"
 
     def snapshot(self) -> dict:
-        return {
-            "type": "snapshot",
-            "demo": DEMO_FEED,
-            "vehicles": list(self.vehicles.values()),
-            "trails": {k: list(v) for k, v in self.trails.items()},
-            "alerts": list(self.active.values()),
-            "cleared": list(self.cleared),
-            "events": list(self.events),
-        }
+        return {"type": "snapshot", "demo": DEMO_FEED, "console": bool(CONSOLE_PIN),
+                "vehicles": list(self.vehicles.values()),
+                "trails": {k: list(v) for k, v in self.trails.items()},
+                "alerts": list(self.active.values()), "cleared": list(self.cleared),
+                "events": list(self.events), "incidents": list(self.incidents.values()),
+                "reports": list(self.reports.values()), "upgrades": list(self.upgrades.values()),
+                "challenges": {k: list(v) for k, v in self.challenges.items()},
+                "evidence": {k: list(v) for k, v in self.evidence.items()}}
+
+    def _caught(self, vid: str, first_ts: float) -> Optional[float]:
+        """Seconds from a console launch on this car to its first alert, if it was launched here."""
+        launch = self.launched.get(vid)
+        if launch and 0 <= first_ts - launch[0] <= 600:
+            return round(first_ts - launch[0], 1)
+        return None
 
     def apply(self, n: dict) -> Optional[dict]:
         """Update state with one normalised message; return the delta to broadcast."""
         self.last_msg = time.time()
         self.received += 1
-        if n["kind"] == "ignore":
+        k = n["kind"]
+        if k == "ignore":
             self.ignored += 1
             return None
-        if n["kind"] == "event":
+        if k == "event":
             self.events.appendleft(n)
             return {"type": "event", "e": n}
-        if n["kind"] == "state":
+        if k == "incident":
+            prev = self.incidents.get(n["incident_id"])
+            if prev is None and n["type"] in ("regional_spoof", "suspected_jamming"):
+                n["ttd_s"] = min([t for t in (self._caught(v, n["started_at"]) for v in n["all_vehicles"])
+                                  if t is not None], default=None)
+            elif prev is not None:
+                n["ttd_s"] = prev.get("ttd_s")
+            self.incidents[n["incident_id"]] = n
+            if len(self.incidents) > 50:                # keep the newest
+                for iid in sorted(self.incidents, key=lambda i: self.incidents[i]["ts"])[:-50]:
+                    self.incidents.pop(iid, None)
+                    self.reports.pop(iid, None)
+            return {"type": "incident", "i": n}
+        if k == "report":
+            self.reports[n["incident_id"]] = n
+            return {"type": "report", "r": n}
+        if k == "upgrade":
+            if n["from_alert_id"]:
+                self.upgrades[n["from_alert_id"]] = n
+            return {"type": "upgrade", "u": n}
+        if k == "challenge":
+            self.challenges.setdefault(n["vehicle"], deque(maxlen=5)).appendleft(n)
+            return {"type": "challenge", "c": n}
+        if k == "evidence":
+            self.evidence.setdefault(n["vehicle"], deque(maxlen=5)).appendleft(n)
+            return {"type": "evidence", "x": n}
+        if k == "state":
             self.vehicles[n["vehicle"]] = n
             if n["lat"] is not None and n["lon"] is not None:
                 trail = self.trails.setdefault(n["vehicle"], deque(maxlen=TRAIL_POINTS))
                 trail.append([round(n["lat"], 6), round(n["lon"], 6)])
             return {"type": "state", "v": n}
-        # alert lifecycle: active / repeated keep it open, cleared closes it. Duplicates just overwrite.
+        # alert lifecycle: active / repeated keep it open, cleared closes it
         aid = n["alert_id"]
         if n["state"] in ("cleared", "resolved", "closed"):
             self.active.pop(aid, None)
@@ -271,12 +338,20 @@ class Hub:
             prev = self.active.get(aid)
             if prev and prev.get("first_ts"):
                 n["first_ts"] = min(prev["first_ts"], n["first_ts"])
+            if n["ttd_s"] is None:
+                n["ttd_s"] = prev.get("ttd_s") if prev else self._caught(n["vehicle"], n["first_ts"])
             self.active[aid] = n
         return {"type": "alert", "a": n}
 
     def push_threadsafe(self, raw: dict) -> None:
         if self.loop and self.queue:
-            self.loop.call_soon_threadsafe(self.queue.put_nowait, raw)
+            self.loop.call_soon_threadsafe(self._put, raw)
+
+    def _put(self, raw: dict) -> None:
+        try:
+            self.queue.put_nowait(raw)
+        except asyncio.QueueFull:
+            self.rejected += 1
 
     async def broadcast(self, msg: dict) -> None:
         if not self.clients:
@@ -297,6 +372,16 @@ hub = Hub()
 # ---------------------------------------------------------------- sources
 
 
+def _kafka_conf() -> dict:
+    conf = {"bootstrap.servers": KAFKA_BOOTSTRAP, "security.protocol": KAFKA_SECURITY_PROTOCOL}
+    if "SASL" in KAFKA_SECURITY_PROTOCOL.upper():
+        conf.update({"sasl.mechanisms": KAFKA_SASL_MECHANISM, "sasl.username": KAFKA_USERNAME,
+                     "sasl.password": KAFKA_PASSWORD})
+    if KAFKA_CA_FILE:
+        conf["ssl.ca.location"] = KAFKA_CA_FILE
+    return conf
+
+
 def kafka_thread(stop: threading.Event) -> None:
     try:
         from confluent_kafka import Consumer, KafkaError
@@ -304,18 +389,7 @@ def kafka_thread(stop: threading.Event) -> None:
         hub.kafka_status = "confluent-kafka not installed"
         log.error(hub.kafka_status)
         return
-    conf = {
-        "bootstrap.servers": KAFKA_BOOTSTRAP,
-        "group.id": GROUP_ID,
-        "auto.offset.reset": "latest",
-        "enable.auto.commit": False,
-        "security.protocol": KAFKA_SECURITY_PROTOCOL,
-    }
-    if "SASL" in KAFKA_SECURITY_PROTOCOL.upper():
-        conf.update({"sasl.mechanisms": KAFKA_SASL_MECHANISM, "sasl.username": KAFKA_USERNAME,
-                     "sasl.password": KAFKA_PASSWORD})
-    if KAFKA_CA_FILE:
-        conf["ssl.ca.location"] = KAFKA_CA_FILE
+    conf = {**_kafka_conf(), "group.id": GROUP_ID, "auto.offset.reset": "latest", "enable.auto.commit": False}
 
     def on_error(err) -> None:  # broker unreachable, bad credentials, ...
         hub.kafka_status = f"error: {err}"
@@ -343,7 +417,7 @@ def kafka_thread(stop: threading.Event) -> None:
                 hub.kafka_status = "connected"
             try:
                 raw = json.loads(msg.value())
-            except (ValueError, TypeError):
+            except (ValueError, TypeError, RecursionError):
                 hub.rejected += 1
                 continue
             if isinstance(raw, dict):
@@ -365,6 +439,7 @@ def demo_thread(stop: threading.Event) -> None:
     t = 0
     while not stop.is_set():
         t += 1
+        now_ms = int(time.time() * 1000)
         for c in cars:
             c["a"] += c["w"]
             lat, lon = c["cx"] + c["r"] * math.cos(c["a"]), c["cy"] + c["r"] * math.sin(c["a"])
@@ -372,21 +447,107 @@ def demo_thread(stop: threading.Event) -> None:
                                  "gps_speed_kmh": 40.0, "wheel_speed_kmh": 40.2, "cn0_dbhz": 41.5,
                                  "hdop": 0.9, "sats": 11, "road_dist_m": 4.0, "alt_dev_m": 3.0,
                                  "dr_residual_m": 6.0, "tower_dist_m": 900.0, "tower_id": "T12",
-                                 "labels": [], "ts": int(time.time() * 1000)})
+                                 "osnma": "authenticated", "trust": 0.95, "health": 0.99,
+                                 "labels": [], "ts": now_ms})
         cycle = t % 80
         for start, (vid, label, reasons, conf) in script.items():
             aid = f"demo-{vid}-{t // 80}"
             if cycle == start:
                 hub.push_threadsafe({"type": "alert", "alert_id": aid, "vehicle_id": vid, "label": label,
                                      "state": "active", "confidence": conf, "signals_triggered": reasons,
-                                     "reason": "demo alert", "active_since": int(time.time() * 1000),
-                                     "ts": int(time.time() * 1000)})
+                                     "reason": "demo alert", "active_since": now_ms, "ts": now_ms})
             elif cycle == start + 25:
                 hub.push_threadsafe({"type": "alert", "alert_id": aid, "vehicle_id": vid, "label": label,
                                      "state": "cleared", "confidence": 0.0, "signals_triggered": [],
-                                     "reason": "demo cleared", "ts": int(time.time() * 1000)})
+                                     "reason": "demo cleared", "ts": now_ms})
         stop.wait(1.0)
 
+
+# ---------------------------------------------------------------- attack console
+
+VID_RE = re.compile(r"^V\d{2}$")
+COMMANDS = {
+    "attack": {"jump", "drift", "freeze", "clock", "stealth_drift", "stealth_lateral", "hop_reset"},
+    "fault": {"gps_dropout", "frozen_gps", "tyre_leak", "fuel_leak"},
+    "dq": {"missing_fields", "bad_values", "bad_types", "duplicate"},
+}
+RATE_PER_MIN = int(os.environ.get("CONSOLE_RATE_PER_MIN", "12"))
+PIN_FAILS_MAX = 5           # per client
+PIN_FAILS_GLOBAL = 30       # from everyone together: stops guessing with rotating addresses
+PIN_LOCK_S = 600
+
+
+def parse_command(text: str) -> Optional[str]:
+    """Allow-listed console commands only; returns the normalised command or None."""
+    if not isinstance(text, str) or len(text) > 60:
+        return None
+    parts = text.strip().split()
+    if not parts:
+        return None
+    cmd, args = parts[0].lower(), [p.upper() if VID_RE.match(p.upper()) else p.lower() for p in parts[1:]]
+    if cmd in COMMANDS and len(args) == 2 and VID_RE.match(args[0]) and args[1] in COMMANDS[cmd]:
+        return f"{cmd} {args[0]} {args[1]}"
+    if cmd in ("regional", "jam") and len(args) == 1 and VID_RE.match(args[0]):
+        return f"{cmd} {args[0]} 2500"
+    if cmd == "pair" and len(args) == 2 and all(VID_RE.match(a) for a in args) and args[0] != args[1]:
+        return f"pair {args[0]} {args[1]}"
+    if cmd == "clear" and len(args) == 1 and (args[0] == "all" or VID_RE.match(args[0])):
+        return f"clear {args[0]}"
+    return None
+
+
+class Console:
+    def __init__(self) -> None:
+        self.producer = None
+        self.lock = threading.Lock()
+        self.hits: dict[str, deque] = {}
+        self.fails: dict[str, deque] = {}
+        self.sent = 0
+
+    def client(self, request: Request) -> str:
+        # the ingress proxy APPENDS the real client address; earlier entries are client-supplied
+        fwd = request.headers.get("x-forwarded-for", "")
+        ip = fwd.split(",")[-1].strip() if fwd else (request.client.host if request.client else "?")
+        return ip[:64]
+
+    def locked(self, who: str, now: float) -> bool:
+        total = 0
+        for key in list(self.fails):
+            q = self.fails[key]
+            while q and now - q[0] > PIN_LOCK_S:
+                q.popleft()
+            if not q:
+                del self.fails[key]
+            else:
+                total += len(q)
+        q = self.fails.get(who)
+        return total >= PIN_FAILS_GLOBAL or (bool(q) and len(q) >= PIN_FAILS_MAX)
+
+    def rate_ok(self, who: str, now: float) -> bool:
+        q = self.hits.setdefault(who, deque())
+        while q and now - q[0] > 60:
+            q.popleft()
+        if len(q) >= RATE_PER_MIN:
+            return False
+        q.append(now)
+        return True
+
+    def publish(self, command: str) -> str:
+        if DEMO_FEED or not KAFKA_BOOTSTRAP or not CONTROL_TOPIC:
+            return "not sent: no Kafka / CONTROL_TOPIC configured (demo mode)"
+        with self.lock:
+            if self.producer is None:
+                from confluent_kafka import Producer
+                self.producer = Producer({**_kafka_conf(), "acks": "all", "linger.ms": 0})
+            self.producer.produce(CONTROL_TOPIC, value=command.encode())
+            left = self.producer.flush(5)
+        if left:
+            raise RuntimeError("broker did not confirm the command")
+        self.sent += 1
+        return "sent"
+
+
+console = Console()
 
 # ---------------------------------------------------------------- app
 
@@ -421,6 +582,8 @@ async def lifespan(_app: FastAPI):
     else:
         hub.kafka_status = "KAFKA_BOOTSTRAP not set"
         log.warning(hub.kafka_status)
+    if CONSOLE_PIN and len(CONSOLE_PIN) < 6:
+        log.warning("CONSOLE_PIN is shorter than 6 characters: use a longer one")
     yield
     _stop.set()
 
@@ -433,13 +596,56 @@ async def index() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html")
 
 
+@api.get("/console")
+async def console_page() -> FileResponse:
+    return FileResponse(STATIC_DIR / "console.html")
+
+
+@api.post("/api/command")
+async def command(request: Request) -> JSONResponse:
+    now = time.time()
+    who = console.client(request)
+    if not CONSOLE_PIN:
+        return JSONResponse({"ok": False, "error": "console disabled (no CONSOLE_PIN set)"}, status_code=403)
+    if console.locked(who, now):
+        return JSONResponse({"ok": False, "error": "too many wrong PINs - try again later"}, status_code=429)
+    if not console.rate_ok(who, now):
+        return JSONResponse({"ok": False, "error": "slow down - too many commands"}, status_code=429)
+    try:
+        body = await request.json()
+    except Exception:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": "bad request"}, status_code=400)
+    if not isinstance(body, dict):
+        return JSONResponse({"ok": False, "error": "bad request"}, status_code=400)
+    pin = body.get("pin") if isinstance(body.get("pin"), str) else ""
+    if not hmac.compare_digest(pin.encode()[:64], CONSOLE_PIN.encode()[:64]):
+        console.fails.setdefault(who, deque()).append(now)
+        return JSONResponse({"ok": False, "error": "wrong PIN"}, status_code=401)
+    cmd = parse_command(body.get("command"))
+    if cmd is None:
+        return JSONResponse({"ok": False, "error": "command not allowed"}, status_code=400)
+    try:
+        status = await asyncio.get_running_loop().run_in_executor(None, console.publish, cmd)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("console publish failed: %s", exc)
+        return JSONResponse({"ok": False, "error": "could not reach the simulator"}, status_code=502)
+    parts = cmd.split()
+    targets = [p for p in parts[1:] if VID_RE.match(p)]
+    if parts[0] in ("attack", "fault", "regional", "jam", "pair", "dq"):
+        for v in targets:
+            hub.launched[v] = (now, cmd)
+    log.info("console: %s -> %s", cmd, status)
+    return JSONResponse({"ok": True, "command": cmd, "status": status})
+
+
 @api.get("/health")
 async def health() -> JSONResponse:
     age = time.time() - hub.last_msg if hub.last_msg else None
     return JSONResponse({"source": hub.kafka_status, "demo": DEMO_FEED, "lastMessageAgeS": age,
                          "received": hub.received, "rejected": hub.rejected, "ignored": hub.ignored,
-                         "vehicles": len(hub.vehicles),
-                         "activeAlerts": len(hub.active), "viewers": len(hub.clients)})
+                         "vehicles": len(hub.vehicles), "activeAlerts": len(hub.active),
+                         "incidents": len(hub.incidents), "viewers": len(hub.clients),
+                         "console": bool(CONSOLE_PIN), "commandsSent": console.sent})
 
 
 @api.websocket("/ws")
@@ -462,14 +668,13 @@ api.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 # ---------------------------------------------------------------- ingress path handling
 # Condense's Expose HTTP(s) serves the app under an ingress path such as /<something>/. Whether that
 # prefix is stripped before the request reaches us is not documented, so map every request onto our
-# four routes by its ending. Works at the root, under a stripped prefix, or under an unstripped one.
+# routes by its ending. Works at the root, under a stripped prefix, or under an unstripped one.
 
 
 def route_for(path: str) -> str:
-    if path.endswith("/ws"):
-        return "/ws"
-    if path.endswith("/health"):
-        return "/health"
+    for end in ("/ws", "/health", "/console", "/api/command"):
+        if path.endswith(end):
+            return end
     i = path.find("/static/")
     if i != -1:
         return path[i:]

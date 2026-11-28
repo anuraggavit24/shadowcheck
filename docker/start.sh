@@ -26,12 +26,17 @@ case "$COMPONENT" in
     cd /app/transforms/detector
     exec python main.py
     ;;
+  correlator)
+    # Fleet correlator: reads the detector's output, writes incidents back to it.
+    cd /app/transforms/correlator
+    exec python main.py
+    ;;
   dashboard)
     cd /app/dashboard
     exec python -m uvicorn bridge:app --host 0.0.0.0 --port "${PORT:-8080}"
     ;;
   *)
-    echo "[shadowcheck] COMPONENT must be simulator, detector or dashboard" >&2
+    echo "[shadowcheck] COMPONENT must be simulator, detector, correlator or dashboard" >&2
     exit 1
     ;;
 esac
