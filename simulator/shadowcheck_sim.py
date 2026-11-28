@@ -13,6 +13,7 @@ odometer, fuel), IMU, tyres and the serving cell tower stay truthful.
 """
 
 import argparse
+import bisect
 import csv
 import json
 import math
@@ -49,6 +50,8 @@ ROUTES_SPEC = {
 }
 
 ATTACK_KINDS = ("drift", "jump", "clock")
+# adaptive attacker (knows the detector): normal-looking signal, terrain-correct altitude
+STEALTH_KINDS = ("stealth_drift", "stealth_lateral", "hop_reset")
 FAULT_KINDS = ("gps_dropout", "frozen_gps", "tyre_leak")
 DQ_KINDS = ("missing_fields", "bad_values", "bad_types", "duplicate")
 CHALLENGE_KEYS = ("wheel_speed", "odometer", "tower_neighbors", "imu_burst", "fuel", "tyres")
@@ -92,14 +95,11 @@ class Route:
     def at(self, d):
         """Return (lat, lon, segment_bearing) at distance d along the route."""
         d = max(0.0, min(d, self.length))
-        for i in range(1, len(self.cum)):
-            if d <= self.cum[i]:
-                seg = self.cum[i] - self.cum[i - 1]
-                f = (d - self.cum[i - 1]) / seg if seg > 0 else 0.0
-                (la1, lo1), (la2, lo2) = self.pts[i - 1], self.pts[i]
-                return la1 + (la2 - la1) * f, lo1 + (lo2 - lo1) * f, bearing(la1, lo1, la2, lo2)
-        (la1, lo1), (la2, lo2) = self.pts[-2], self.pts[-1]
-        return la2, lo2, bearing(la1, lo1, la2, lo2)
+        i = min(max(bisect.bisect_left(self.cum, d), 1), len(self.cum) - 1)
+        seg = self.cum[i] - self.cum[i - 1]
+        f = (d - self.cum[i - 1]) / seg if seg > 0 else 0.0
+        (la1, lo1), (la2, lo2) = self.pts[i - 1], self.pts[i]
+        return la1 + (la2 - la1) * f, lo1 + (lo2 - lo1) * f, bearing(la1, lo1, la2, lo2)
 
 
 def build_towers(routes):
@@ -130,6 +130,48 @@ def write_towers(towers, path):
         w.writerows(towers)
 
 
+def load_towers_csv(path):
+    with open(path, newline="", encoding="utf-8") as f:
+        return [{"tower_id": r["tower_id"], "lat": float(r["lat"]), "lon": float(r["lon"]),
+                 "range_m": int(float(r["range_m"]))} for r in csv.DictReader(f)]
+
+
+class Dem:
+    """Terrain elevation grid (data/world/elevation.json), bilinear interpolation."""
+
+    def __init__(self, d):
+        self.lat0, self.lon0, self.step = d["lat0"], d["lon0"], d["step"]
+        self.rows, self.cols, self.z = d["rows"], d["cols"], d["z"]
+
+    def at(self, lat, lon):
+        fi, fj = (lat - self.lat0) / self.step, (lon - self.lon0) / self.step
+        if not (0 <= fi < self.rows - 1 and 0 <= fj < self.cols - 1):
+            return None
+        i, j = int(fi), int(fj)
+        di, dj, c, z = fi - i, fj - j, self.cols, self.z
+        if any(v is None for v in (z[i * c + j], z[i * c + j + 1], z[(i + 1) * c + j], z[(i + 1) * c + j + 1])):
+            return None
+        a = z[i * c + j] * (1 - dj) + z[i * c + j + 1] * dj
+        b = z[(i + 1) * c + j] * (1 - dj) + z[(i + 1) * c + j + 1] * dj
+        return a * (1 - di) + b * di
+
+
+def load_world(world_dir):
+    """Real routes / elevation / towers from tools/fetch_world.py, if present."""
+    routes_spec, dem, towers = ROUTES_SPEC, None, None
+    if world_dir and os.path.exists(os.path.join(world_dir, "routes.json")):
+        with open(os.path.join(world_dir, "routes.json")) as f:
+            raw = json.load(f)
+        routes_spec = {rid: {"name": r["name"], "kind": r["kind"],
+                             "points": [tuple(p) for p in r["points"]]} for rid, r in raw.items()}
+    if world_dir and os.path.exists(os.path.join(world_dir, "elevation.json")):
+        with open(os.path.join(world_dir, "elevation.json")) as f:
+            dem = Dem(json.load(f))
+    if world_dir and os.path.exists(os.path.join(world_dir, "towers.csv")):
+        towers = load_towers_csv(os.path.join(world_dir, "towers.csv"))
+    return routes_spec, dem, towers
+
+
 def nearest_towers(towers, lat, lon, k=1):
     ranked = sorted(((haversine(lat, lon, t["lat"], t["lon"]), t) for t in towers),
                     key=lambda x: x[0])
@@ -158,10 +200,11 @@ class GroundTruth:
 # ---------------------------------------------------------------- vehicle
 
 class Vehicle:
-    def __init__(self, vid, route, towers, rng):
+    def __init__(self, vid, route, towers, rng, dem=None):
         self.id = vid
         self.route = route
         self.towers = towers
+        self.dem = dem
         self.rng = rng
         self.d = rng.uniform(0, route.length)
         self.dir = rng.choice([1, -1])
@@ -190,6 +233,10 @@ class Vehicle:
         self.last_gps_heading = self.heading
         self.last_gps_speed = 0.0
         self.event = None                 # at most one active injected event
+        self.odo_scale = 1.0              # wheel/odometer calibration (new or worn tyres: 0.97-1.03)
+        self.multipath = False            # urban-canyon GPS degradation enabled for this car
+        self.mp_until = 0.0               # end of the current multipath episode
+        self.mp = None
 
     # -- physics ------------------------------------------------------------
     def step(self, dt, now):
@@ -229,7 +276,7 @@ class Vehicle:
         self.lat, self.lon = la, lo
 
         dist_km = self.v * dt / 1000.0
-        self.odometer += dist_km
+        self.odometer += dist_km * self.odo_scale
         self.fuel = max(0.0, self.fuel - dist_km * (0.065 if hwy else 0.085) - 0.8 / 3600 * dt)
 
         heat_target = 0.12 * (self.v * 3.6 / 120.0) ** 2  # ~12% rise at sustained 120 km/h
@@ -253,6 +300,8 @@ class Vehicle:
         cn0, sats, hdop = self.cn0, self.sats, self.hdop
         ts_ms = int(now * 1000 + self.clock_offset_ms)
         gps_valid = True
+        true_alt = self.dem.at(self.lat, self.lon) if self.dem else None
+        rep_alt = true_alt            # a naive spoofer keeps the receiver's real altitude
 
         if ev and ev["category"] == "attack":
             el = now - ev["start"]
@@ -267,8 +316,24 @@ class Vehicle:
                 dist = ev["rate"] * el
                 clean_lat, clean_lon = offset(ev["fake_lat"], ev["fake_lon"],
                                               dist * math.cos(ev["dir"]), dist * math.sin(ev["dir"]))
+                rep_alt = ev.get("alt")   # one transmitter: every victim gets the spoofer's altitude
             elif k == "clock":
                 ts_ms += int(ev["skew_ms"] + ev["rate"] * el * 1000)
+            elif k == "stealth_drift":
+                # slide the fake position along the SAME road: stays on the map, heading consistent
+                la, lo, _ = self.route.at(self.d + self.dir * ev["rate"] * el)
+                clean_lat, clean_lon = la, lo
+            elif k == "stealth_lateral":
+                # push sideways relative to the car's own heading, slowly
+                dist = ev["rate"] * el
+                b = math.radians(self.heading + 90)
+                clean_lat, clean_lon = offset(self.lat, self.lon, dist * math.cos(b), dist * math.sin(b))
+            elif k == "hop_reset":
+                # slow drift plus a small hop every few tens of seconds (tries to reset history)
+                dist = ev["rate"] * el + int(el // ev["hop_every"]) * ev["hop_m"]
+                clean_lat, clean_lon = offset(self.lat, self.lon, dist * math.cos(ev["dir"]), dist * math.sin(ev["dir"]))
+            if k in STEALTH_KINDS and self.dem is not None:
+                rep_alt = self.dem.at(clean_lat, clean_lon)   # attacker looks up terrain
             if k in ("jump", "drift", "regional"):
                 cn0 = self.rng.gauss(50.5, 0.4)   # spoofers: strong, unnaturally uniform signal
                 sats = ev["sats"]
@@ -292,17 +357,35 @@ class Vehicle:
                 gps_speed = self.v * 3.6
             self.prev_clean = (clean_lat, clean_lon, now)
             self.last_gps_speed = gps_speed
-            nlat, nlon = offset(clean_lat, clean_lon, self.rng.gauss(0, 2.0), self.rng.gauss(0, 2.0))
+            sigma, glitch, spd_noise = 2.0, 0.0, 0.18      # Doppler speed ~0.05 m/s (receiver spec)
+            if self.multipath and not (ev and ev["category"] == "attack"):
+                if now >= self.mp_until and self.rng.random() < 0.004:      # enter an urban canyon
+                    self.mp_until = now + self.rng.uniform(20, 60)
+                    self.mp = {"sigma": self.rng.uniform(6, 15), "hdop": self.rng.uniform(1.5, 3.0),
+                               "sats": self.rng.randint(3, 5), "cn0": self.rng.uniform(4, 8)}
+                if now < self.mp_until:
+                    sigma = self.mp["sigma"]
+                    spd_noise = 1.8
+                    hdop = hdop + self.mp["hdop"]
+                    sats = max(4, sats - self.mp["sats"])
+                    cn0 = cn0 - self.mp["cn0"] + self.rng.gauss(0, 2.0)
+                    if self.rng.random() < 0.12:                              # reflected-signal glitch
+                        glitch = self.rng.uniform(40, 100)
+            nlat, nlon = offset(clean_lat, clean_lon, self.rng.gauss(0, sigma), self.rng.gauss(0, sigma))
+            if glitch:
+                gb = self.rng.uniform(0, 2 * math.pi)
+                nlat, nlon = offset(nlat, nlon, glitch * math.cos(gb), glitch * math.sin(gb))
             gps = {"lat": round(nlat, 7), "lon": round(nlon, 7),
-                   "speed_kmh": round(max(0.0, gps_speed + self.rng.gauss(0, 0.4)), 2),
+                   "speed_kmh": round(max(0.0, gps_speed + self.rng.gauss(0, spd_noise)), 2),
                    "heading_deg": round(self.last_gps_heading, 1),
-                   "sats": sats, "hdop": round(hdop, 2), "cn0_dbhz": round(cn0, 1), "fix": True}
+                   "sats": sats, "hdop": round(hdop, 2), "cn0_dbhz": round(cn0, 1), "fix": True,
+                   "alt_m": round(rep_alt + 1.5 + self.rng.gauss(0, 3.0), 1) if rep_alt is not None else None}
         else:
             self.prev_clean = None
             gps = {"lat": None, "lon": None, "speed_kmh": None, "heading_deg": None,
-                   "sats": 0, "hdop": None, "cn0_dbhz": None, "fix": False}
+                   "sats": 0, "hdop": None, "cn0_dbhz": None, "fix": False, "alt_m": None}
 
-        wheel = self.v * 3.6
+        wheel = self.v * 3.6 * self.odo_scale          # wheel-rotation based: shares the tyre error
         dist_t, tower = nearest_towers(self.towers, self.lat, self.lon, 1)[0]  # true position
         msg = {
             "msg_id": str(uuid.uuid4()),
@@ -354,7 +437,7 @@ class Vehicle:
         req = ch.get("request") or []
         data = {}
         if "wheel_speed" in req:
-            data["wheel_speed_kmh"] = round(self.v * 3.6, 2)
+            data["wheel_speed_kmh"] = round(self.v * 3.6 * self.odo_scale, 2)
         if "odometer" in req:
             data["odometer_km"] = round(self.odometer, 3)
         if "fuel" in req:
@@ -376,14 +459,21 @@ class Vehicle:
 class Fleet:
     def __init__(self, args, gt):
         self.rng = random.Random(args.seed)
-        self.routes = {rid: Route(rid, s) for rid, s in ROUTES_SPEC.items()}
-        self.towers = build_towers(self.routes)
+        routes_spec, self.dem, towers = load_world(getattr(args, "world", None))
+        self.real_world = routes_spec is not ROUTES_SPEC
+        self.routes = {rid: Route(rid, s) for rid, s in routes_spec.items()}
+        self.towers = towers if towers else build_towers(self.routes)
         self.vehicles = {}
         n = 1
         for r in self.routes.values():
             for _ in range(args.per_route):
                 vid = f"V{n:02d}"
-                self.vehicles[vid] = Vehicle(vid, r, self.towers, random.Random(self.rng.random()))
+                self.vehicles[vid] = Vehicle(vid, r, self.towers, random.Random(self.rng.random()), self.dem)
+                odo_err = getattr(args, "odo_error", 0.0) or 0.0
+                if odo_err:
+                    self.vehicles[vid].odo_scale = 1.0 + self.rng.uniform(-odo_err, odo_err)
+                if getattr(args, "multipath", False) and r.kind == "city":
+                    self.vehicles[vid].multipath = True
                 n += 1
         self.gt = gt
         self.lock = threading.RLock()
@@ -397,7 +487,7 @@ class Fleet:
         self.gt.log(event="start", vehicle_id=v.id, category=ev["category"], kind=ev["kind"],
                     label=ev["label"], scope=ev["scope"], group=ev.get("group"), source=source)
 
-    def start_attack(self, v, kind, now, duration=None, source="manual"):
+    def start_attack(self, v, kind, now, duration=None, source="manual", rate=None):
         if v.event:
             return f"{v.id} already has active event '{v.event['kind']}'"
         ev = {"category": "attack", "kind": kind, "label": "suspected_attack", "scope": "single",
@@ -411,8 +501,12 @@ class Fleet:
         elif kind == "clock":
             ev["skew_ms"] = self.rng.choice([-1, 1]) * self.rng.uniform(3000, 30000)
             ev["rate"] = self.rng.uniform(0.0, 0.05)
+        elif kind in STEALTH_KINDS:
+            ev["rate"] = rate if rate is not None else self.rng.uniform(0.2, 1.0)
+            ev["dir"] = self.rng.uniform(0, 2 * math.pi)
+            ev["hop_every"], ev["hop_m"] = 30.0, 45.0
         else:
-            return f"unknown attack '{kind}' (use {', '.join(ATTACK_KINDS)})"
+            return f"unknown attack '{kind}' (use {', '.join(ATTACK_KINDS + STEALTH_KINDS)})"
         self._activate(v, ev, source)
         return f"{v.id}: attack {kind} started"
 
@@ -422,13 +516,15 @@ class Fleet:
         ang = self.rng.uniform(0, 2 * math.pi)
         fake_lat, fake_lon = offset(center.lat, center.lon, 1500 * math.cos(ang), 1500 * math.sin(ang))
         rate, direction, sats = self.rng.uniform(0, 3), self.rng.uniform(0, 2 * math.pi), self.rng.randint(10, 14)
+        spoof_alt = self.dem.at(center.lat, center.lon) if self.dem else None
         hit = []
         for v in self.vehicles.values():
             if v.event is None and haversine(center.lat, center.lon, v.lat, v.lon) <= radius:
                 ev = {"category": "attack", "kind": "regional", "label": "suspected_attack",
                       "scope": "regional", "group": gid, "start": now,
                       "end": now + duration if duration else None, "fake_lat": fake_lat,
-                      "fake_lon": fake_lon, "rate": rate, "dir": direction, "sats": sats}
+                      "fake_lon": fake_lon, "rate": rate, "dir": direction, "sats": sats,
+                      "alt": spoof_alt}
                 self._activate(v, ev, source)
                 hit.append(v.id)
         return f"{gid}: regional spoof on {', '.join(hit) if hit else 'no free vehicles in range'}"
@@ -624,7 +720,7 @@ def challenge_consumer(conf, topic, group, fleet, stop):
 
 HELP = """commands:
   list
-  attack <VID> drift|jump|clock
+  attack <VID> drift|jump|clock|stealth_drift|stealth_lateral|hop_reset
   regional <VID> [radius_m]          spoof every free car within radius of <VID> (default 2500)
   fault <VID> gps_dropout|frozen_gps|tyre_leak
   dq <VID> [missing_fields|bad_values|bad_types|duplicate]
@@ -705,6 +801,11 @@ def main():
     ap.add_argument("--dry-run", action="store_true", help="print to stdout instead of Kafka")
     ap.add_argument("--watch", default="V01", help="dry-run: vehicle ids to print (comma list or *)")
     ap.add_argument("--towers-out", default="towers.csv")
+    ap.add_argument("--odo-error", type=float, default=0.0,
+                    help="per-car odometer/wheel scale error, e.g. 0.03 = up to 3%% (new/worn tyres)")
+    ap.add_argument("--multipath", action="store_true", help="urban-canyon GPS degradation on city routes")
+    ap.add_argument("--world", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "world"),
+                    help="folder from tools/fetch_world.py (real routes, elevation, towers); built-in routes if missing")
     ap.add_argument("--gt-out", default="ground_truth.jsonl")
     ap.add_argument("--duration", type=float, default=0, help="stop after N seconds (0 = run forever)")
     args = ap.parse_args()
@@ -728,6 +829,8 @@ def main():
                          args=(conf, c_topic, c_group, fleet, stop)).start()
 
     threading.Thread(target=command_loop, args=(fleet, stop), daemon=True).start()
+    print(f"[sim] world: {'REAL roads' if fleet.real_world else 'built-in straight routes'}"
+          f"{', terrain elevation' if fleet.dem else ''}", file=sys.stderr, flush=True)
     print(f"[sim] {len(fleet.vehicles)} vehicles on {len(fleet.routes)} routes, "
           f"{len(fleet.towers)} towers -> {args.towers_out}; "
           f"{'DRY RUN' if args.dry_run else 'kafka'}; type 'help'", file=sys.stderr, flush=True)

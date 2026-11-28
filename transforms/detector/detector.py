@@ -32,14 +32,46 @@ WEIGHTS = {
     "gnss_anomaly": 0.45,
     "dr_residual": 0.45,
     "speed_mismatch": 0.35,
+    "off_road": 0.45,
+    "creep_while_stopped": 0.60,
+    "jump_while_stopped": 0.60,
+    "altitude_mismatch": 0.45,
     "gps_dropout": 0.70,
     "gps_frozen": 0.70,
     "tyre_pressure_loss": 0.70,
 }
 # signals a GNSS spoofer produces but a broken receiver does not
-SPOOF_SIGNATURE = {"position_jump", "gnss_anomaly", "clock_anomaly"}
+SPOOF_SIGNATURE = {"position_jump", "gnss_anomaly", "clock_anomaly", "creep_while_stopped",
+                   "jump_while_stopped"}
+# stationary check: wheels and IMU say the car is still, so the GPS fix must not move.
+# Odometer/tyre errors scale with distance driven and are zero when stopped; a spoofer's
+# drift grows with time and keeps going at a red light.
+STOP_WHEEL_KMH = 0.5
+STOP_MIN_FIXES = 10
+CREEP_MIN_MS = 0.15        # fitted creep speed
+CREEP_MIN_M = 6.0          # fitted displacement over the stop
+CREEP_T_STAT = 6.0         # creep speed / its standard error (re-tested every second: be strict)
+CREEP_CONFIRM_N = 5        # consecutive passing evaluations needed
+# sequential test (SPRT) on the Doppler speed field while stopped: H0 = still receiver
+# (|N(0, SPRT_SIGMA)|), H1 = creeping at >= SPRT_MU1. Fixed false-alarm rate per stop.
+SPRT_SIGMA = 0.06          # m/s, stationary Doppler speed noise (receiver spec ~0.05)
+SPRT_MU1 = 0.12            # m/s, smallest creep we want to catch
+SPRT_ACCEPT_H1 = math.log(1e4)    # ~1e-4 false alarms per stop
+SPRT_ACCEPT_H0 = -math.log(1e2)   # accept "still" and restart the test
+# degraded signal (urban canyon / multipath): judged on HDOP and satellite drop
+DEGRADED_HDOP = 2.0
+DEGRADED_SAT_DROP = 3
+CREEP_MAX_HDOP = 2.0       # only judge creep while signal quality is good (multipath wanders)
 # GPS disagrees with the physical shadow - spoofing OR receiver fault
-KINEMATIC = {"dr_residual", "speed_mismatch", "tower_mismatch"}
+KINEMATIC = {"dr_residual", "speed_mismatch", "tower_mismatch", "off_road", "altitude_mismatch"}
+# map-based signals: maps have gaps (village roads, compounds, petrol pumps) and terrain models
+# ignore bridges, so these only ever ADD weight to other evidence - never alert on their own
+MAP_ONLY = {"off_road", "altitude_mismatch"}
+OFF_ROAD_MIN_KMH = 15.0    # parking lots / pumps / compounds are slow
+OFF_ROAD_M = 35.0          # GPS this far from any mapped road ...
+ALT_TOL_M = 45.0           # ... or this far above/below the terrain model
+PERSIST_N = 5              # ... for this many consecutive fixes
+STRUCTURE_M = 40.0         # within this of a mapped bridge/tunnel: skip the altitude check
 FAULT_ONLY = {"gps_dropout", "gps_frozen", "tyre_pressure_loss"}
 HEADING_GAIN = 0.01        # per second: how fast GPS heading corrects the IMU heading when clean
 SUSPICION_HOLD_S = 60      # freeze heading correction this long after any suspicious signal
@@ -105,6 +137,8 @@ def validate(msg):
             p.append("gps_speed_invalid")
         if not _num(gps.get("heading_deg"), 0, 360):
             p.append("gps_heading_invalid")
+        if gps.get("alt_m") is not None and not _num(gps.get("alt_m"), -500, 9000):
+            p.append("gps_altitude_invalid")
     can = msg.get("can")
     if not isinstance(can, dict):
         p.append("can_missing")
@@ -143,6 +177,14 @@ class VehicleState:
         self.last_dpsi = 0.0
         self.last_ts_adv = None
         self.fix_hist = deque(maxlen=10)  # (lat, lon, odo_m) for frozen-receiver check
+        self.offroad_n = 0
+        self.alt_n = 0
+        self.stop_fixes = []              # (t, lat, lon) while wheels+IMU say stationary
+        self.creep_hold_until = 0.0
+        self.creep_n = 0
+        self.sprt = 0.0
+        self.degraded_until = 0.0
+        self.sats_hist = deque(maxlen=60)
         self.prev_fix = None              # (now, lat, lon, odo_m)
         self.speed_flags = deque(maxlen=8)
         self.dr_flags = deque(maxlen=3)
@@ -162,8 +204,11 @@ class VehicleState:
 
 
 class Detector:
-    def __init__(self, towers, log=print):
+    def __init__(self, towers, log=print, roads=None, dem=None, structures=None):
         self.towers = towers
+        self.structures = structures  # world.RoadIndex of bridge/tunnel ways, or None
+        self.roads = roads            # world.RoadIndex or None
+        self.dem = dem                # world.Dem or None
         self.log = log
         self.vehicles = {}
         self.seen = OrderedDict()
@@ -258,6 +303,21 @@ class Detector:
         lat, lon = float(gps["lat"]), float(gps["lon"])
         gps_kmh = float(gps["speed_kmh"])
 
+        hdop_now = gps.get("hdop") if _num(gps.get("hdop")) else 99.0
+        # degraded-signal context (multipath / urban canyon)
+        sats_now = gps.get("sats") if isinstance(gps.get("sats"), int) else None
+        if sats_now is not None:
+            st.sats_hist.append(sats_now)
+        med_sats = sorted(st.sats_hist)[len(st.sats_hist) // 2] if st.sats_hist else None
+        if hdop_now > DEGRADED_HDOP or (sats_now is not None and med_sats is not None
+                                    and med_sats - sats_now >= DEGRADED_SAT_DROP):
+            st.degraded_until = now + 30
+        degraded = now < st.degraded_until
+        st.last_signals["gps_degraded"] = degraded
+        if degraded:
+            st.hist.clear()               # don't let multipath fixes poison the dead-reckoning window
+            st.dr_flags.clear()
+
         # 1. position jump: distance between fixes vs odometer distance
         if st.prev_fix:
             pt, plat, plon, podo = st.prev_fix
@@ -265,8 +325,15 @@ class Detector:
             d = haversine(plat, plon, lat, lon)
             excess = d - max(0.0, odo_m - podo)
             if 0 < el < 5 and excess > 40:
+                good_signal = _num(gps.get("hdop")) and gps["hdop"] <= DEGRADED_HDOP and now >= st.degraded_until
+                recovering = now < st.recover_until or "sensor_fault" in st.active   # receiver coming back
+                if wheel_kmh < STOP_WHEEL_KMH and good_signal and not recovering:
+                    st.creep_hold_until = now + 30         # standing car, clean signal, GPS jumped
+                    st.stop_jump = True
                 st.hist.clear()               # discontinuity: restart dead reckoning from here
                 st.dr_flags.clear()
+                st.stop_fixes = []            # a jump is not creep: restart the stop fit too
+                st.creep_n = 0
                 st.speed_flags.clear()
                 st.last_signals["dr_residual_m"] = None
                 st.fix_hist.clear()
@@ -313,7 +380,46 @@ class Detector:
             sig_res = round(residual, 1)
             st.last_signals["dr_residual_m"] = sig_res
 
-        # 5. GPS speed vs CAN wheel speed
+        # 5a. stationary check: GPS creeping while the car is physically still
+        imu = msg["imu"]
+        accel = imu.get("accel_long_ms2") if _num(imu.get("accel_long_ms2")) else 0.0
+        yaw = float(imu["yaw_rate_dps"])
+        hdop = gps.get("hdop") if _num(gps.get("hdop")) else 99.0
+        if wheel_kmh < STOP_WHEEL_KMH and abs(accel) < 0.3 and abs(yaw) < 1.0:
+            if not degraded:
+                s_ms = gps_kmh / 3.6
+                f1 = math.exp(-((s_ms - SPRT_MU1) ** 2) / (2 * SPRT_SIGMA ** 2))
+                f0 = 2.0 * math.exp(-(s_ms ** 2) / (2 * SPRT_SIGMA ** 2))
+                st.sprt += math.log(max(f1, 1e-300) / max(f0, 1e-300))
+                if st.sprt >= SPRT_ACCEPT_H1:
+                    st.creep_hold_until = now + 30
+                    st.sprt = 0.0
+                elif st.sprt <= SPRT_ACCEPT_H0:
+                    st.sprt = 0.0
+            st.stop_fixes.append((now, lat, lon, hdop))
+            if len(st.stop_fixes) > 120:
+                st.stop_fixes.pop(0)
+            creep = self._creep(st.stop_fixes)
+            if creep is not None:
+                speed, disp, tstat = creep
+                st.last_signals["creep_ms"] = round(speed, 3)
+                ok = speed > CREEP_MIN_MS and disp > CREEP_MIN_M and tstat > CREEP_T_STAT
+                st.creep_n = st.creep_n + 1 if ok else 0
+                if st.creep_n >= CREEP_CONFIRM_N:
+                    st.creep_hold_until = now + 30
+        else:
+            st.stop_fixes = []
+            st.creep_n = 0
+            st.sprt = 0.0
+        if now < st.creep_hold_until:
+            if getattr(st, "stop_jump", False):
+                sig["jump_while_stopped"] = 1.0
+            else:
+                sig["creep_while_stopped"] = 1.0
+        else:
+            st.stop_jump = False
+
+        # 5b. GPS speed vs CAN wheel speed
         diff = abs(gps_kmh - wheel_kmh)
         st.speed_flags.append(diff > max(10.0, 0.2 * wheel_kmh))
         if sum(st.speed_flags) >= 5:
@@ -331,7 +437,30 @@ class Detector:
             if dist > limit:
                 sig["tower_mismatch"] = min(1.0, 0.6 + (dist / limit - 1.0))
 
-        # 7. GNSS signal signature: spoofers are strong and unnaturally uniform
+        # 7. map matching: real vehicles stay on roads (only judged while moving at speed)
+        if self.roads is not None:
+            d_road = self.roads.distance(lat, lon)
+            st.last_signals["road_dist_m"] = round(d_road, 1)
+            st.offroad_n = st.offroad_n + 1 if (d_road > OFF_ROAD_M and wheel_kmh > OFF_ROAD_MIN_KMH) else 0
+            if st.offroad_n >= PERSIST_N:
+                sig["off_road"] = min(1.0, 0.5 + (d_road - OFF_ROAD_M) / 150.0)
+
+        # 8. terrain: reported altitude vs elevation model at the reported position
+        alt = gps.get("alt_m")
+        on_structure = self.structures is not None and self.structures.distance(lat, lon, 60.0) < STRUCTURE_M
+        st.last_signals["on_structure"] = on_structure
+        if on_structure:
+            st.alt_n = 0                      # bridges/viaducts/tunnels: road is not at terrain height
+        elif self.dem is not None and _num(alt):
+            ground = self.dem.at(lat, lon)
+            if ground is not None:
+                d_alt = float(alt) - ground
+                st.last_signals["alt_dev_m"] = round(d_alt, 1)
+                st.alt_n = st.alt_n + 1 if abs(d_alt) > ALT_TOL_M else 0
+                if st.alt_n >= PERSIST_N:
+                    sig["altitude_mismatch"] = min(1.0, 0.5 + (abs(d_alt) - ALT_TOL_M) / 150.0)
+
+        # 9. GNSS signal signature: spoofers are strong and unnaturally uniform
         cn0, sats = gps.get("cn0_dbhz"), gps.get("sats")
         if _num(cn0):
             st.cn0.append(float(cn0))
@@ -377,6 +506,36 @@ class Detector:
             st.psi_resync = True
         if st.psi is not None:
             st.psi = (st.psi + st.last_dpsi) % 360.0
+
+    @staticmethod
+    def _creep(fixes):
+        """Least-squares velocity of GPS fixes during a stop -> (speed m/s, displacement m, t-stat)."""
+        if len(fixes) < STOP_MIN_FIXES or fixes[-1][0] - fixes[0][0] < 8.0:
+            return None
+        if max(f[3] for f in fixes) > CREEP_MAX_HDOP:
+            return None
+        t0, lat0, lon0 = fixes[0][0], fixes[0][1], fixes[0][2]
+        kx = math.cos(math.radians(lat0)) * EARTH_R * math.pi / 180.0
+        ky = EARTH_R * math.pi / 180.0
+        ts = [f[0] - t0 for f in fixes]
+        xs = [(f[2] - lon0) * kx for f in fixes]
+        ys = [(f[1] - lat0) * ky for f in fixes]
+        n = len(ts)
+        tm = sum(ts) / n
+        stt = sum((t - tm) ** 2 for t in ts)
+        if stt <= 0:
+            return None
+        out = []
+        for zs in (xs, ys):
+            zm = sum(zs) / n
+            v = sum((t - tm) * (z - zm) for t, z in zip(ts, zs)) / stt
+            res = [z - (zm + v * (t - tm)) for t, z in zip(ts, zs)]
+            se = math.sqrt(sum(r * r for r in res) / max(n - 2, 1) / stt)
+            out.append((v, se))
+        (vx, sx), (vy, sy) = out
+        speed = math.hypot(vx, vy)
+        se = math.sqrt((vx * sx) ** 2 + (vy * sy) ** 2) / speed if speed > 0 else 1.0
+        return speed, speed * (ts[-1] - ts[0]), speed / max(se, 1e-6)
 
     def _dr_residual(self, st):
         h = st.hist
@@ -435,6 +594,11 @@ class Detector:
             return {"data_quality": (0.9, sorted(signals), "message failed validation or was a duplicate")}
         labels = {}
         attack_sig = {k: v for k, v in signals.items() if k in SPOOF_SIGNATURE or k in KINEMATIC}
+        # map-only disagreement (car's own sensors all agree with GPS) = map gap, not a car problem
+        st.last_signals["unmapped_road"] = "off_road" in signals and not any(
+            k not in MAP_ONLY for k in attack_sig)
+        if not any(k not in MAP_ONLY for k in attack_sig):
+            attack_sig = {}
         # a jump with a normal signal and a plausible tower is a receiver re-acquiring, not a spoof
         corroborated = "gnss_anomaly" in signals or "tower_mismatch" in signals
         if not corroborated:
@@ -455,6 +619,8 @@ class Detector:
         if has_signature and conf >= 0.35 and not frozen_fault:
             labels["suspected_attack"] = (round(conf * damp, 3), sorted(attack_sig),
                                           self._reason(attack_sig))
+        elif attack_sig and not has_signature and st.last_signals.get("gps_degraded") and not frozen_fault:
+            pass   # urban canyon / multipath: environment, not a vehicle fault (flagged in vehicle_state)
         elif attack_sig and ((not has_signature and signal_known) or frozen_fault):
             # GPS disagrees with wheels/IMU but the signal looks normal and the tower agrees:
             # receiver fault, not spoofing. Goes to maintenance.
@@ -477,6 +643,8 @@ class Detector:
     def _reason(sig):
         text = {
             "position_jump": "position jumped further than the odometer allows",
+            "creep_while_stopped": "GPS position keeps moving while wheels and IMU say the car is stopped",
+            "jump_while_stopped": "GPS position jumped with good signal while the car stood still",
             "tower_mismatch": "position is outside the serving cell tower's coverage",
             "clock_anomaly": "message clock jumped against server time",
             "gnss_anomaly": "GNSS signal unnaturally strong and uniform (spoofer signature)",
@@ -485,6 +653,8 @@ class Detector:
             "gps_dropout": "no GPS fix",
             "gps_frozen": "GPS position frozen while the odometer advances",
             "tyre_pressure_loss": "tyre pressure below thermal-model expectation",
+            "off_road": "position is off the mapped road network",
+            "altitude_mismatch": "reported altitude does not match the terrain at that position",
         }
         return "; ".join(text.get(k, k) for k in sorted(sig, key=lambda k: -sig[k]))
 
@@ -565,5 +735,11 @@ class Detector:
             "dr_residual_m": st.last_signals.get("dr_residual_m"),
             "tower_dist_m": st.last_signals.get("tower_dist_m"),
             "clock_dev_ms": st.last_signals.get("clock_dev_ms"),
+            "creep_ms": st.last_signals.get("creep_ms"),
+            "gps_degraded": bool(st.last_signals.get("gps_degraded")),
+            "road_dist_m": st.last_signals.get("road_dist_m"),
+            "alt_dev_m": st.last_signals.get("alt_dev_m"),
+            "unmapped_road": bool(st.last_signals.get("unmapped_road")),
+            "on_structure": bool(st.last_signals.get("on_structure")),
             "warmup": now - st.first_seen < WARMUP_S,
         }

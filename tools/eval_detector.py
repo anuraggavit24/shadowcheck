@@ -19,6 +19,7 @@ sys.path.insert(0, os.path.join(ROOT, "transforms", "detector"))
 
 import shadowcheck_sim as sim                     # noqa: E402
 from detector import Detector, load_towers        # noqa: E402
+from world import Dem, RoadIndex                  # noqa: E402
 
 GRACE_S = 60
 
@@ -46,14 +47,22 @@ def main():
     ap.add_argument("--event-s", type=int, default=180)
     ap.add_argument("--gap-s", type=int, default=90)
     ap.add_argument("--latency", type=float, default=0.05)
+    ap.add_argument("--world", default=os.path.join(ROOT, "data", "world"),
+                    help="world folder (real routes/roads/terrain); built-in routes if missing")
     ap.add_argument("--jitter", type=float, default=0.8, help="random extra delivery delay per message (s)")
     args = ap.parse_args()
 
     rng = random.Random(args.seed)
-    fleet = sim.Fleet(argparse.Namespace(per_route=args.per_route, seed=args.seed, auto_rate=0), NullGT())
-    towers_csv = os.path.join(ROOT, "transforms", "detector", "towers.csv")
+    fleet = sim.Fleet(argparse.Namespace(per_route=args.per_route, seed=args.seed, auto_rate=0,
+                                         world=args.world), NullGT())
+    towers_csv = os.path.join("/tmp" if os.name != "nt" else os.environ.get("TEMP", "."), "eval_towers.csv")
     sim.write_towers(fleet.towers, towers_csv)
-    det = Detector(load_towers(towers_csv), log=lambda s: None)
+    det = Detector(load_towers(towers_csv), log=lambda s: None,
+                   roads=RoadIndex.load(os.path.join(args.world, "roads.json")),
+                   dem=Dem.load(os.path.join(args.world, "elevation.json")),
+                   structures=RoadIndex.load(os.path.join(args.world, "structures.json")))
+    print(f"world: {'real/fixture roads' if fleet.real_world else 'built-in'}, roads={det.roads is not None}, "
+          f"terrain={det.dem is not None}")
     sink = Collect()
 
     t = 1_800_000_000.0

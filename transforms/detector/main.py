@@ -20,12 +20,24 @@ except ImportError:
 
 from detector import Detector, load_towers
 from transport import make_transport
+from world import Dem, RoadIndex
 
 
 async def run():
-    towers_path = os.getenv("TOWERS_CSV", os.path.join(os.path.dirname(os.path.abspath(__file__)), "towers.csv"))
+    here = os.path.dirname(os.path.abspath(__file__))
+    world = os.getenv("WORLD_DIR", os.path.join(here, "world"))
+    towers_path = os.getenv("TOWERS_CSV") or (os.path.join(world, "towers.csv")
+                                              if os.path.exists(os.path.join(world, "towers.csv"))
+                                              else os.path.join(here, "towers.csv"))
     towers = load_towers(towers_path)
-    det = Detector(towers, log=lambda s: print(s, flush=True))
+    roads = RoadIndex.load(os.path.join(world, "roads.json"))
+    dem = Dem.load(os.path.join(world, "elevation.json"))
+    structures = RoadIndex.load(os.path.join(world, "structures.json"))
+    print(f"[detector] world: towers={len(towers)} from {os.path.basename(os.path.dirname(towers_path))}/, "
+          f"roads={'%d segments' % len(roads.segs) if roads else 'none'}, "
+          f"terrain={'yes' if dem else 'none'}, "
+          f"bridges/tunnels={'%d segments' % len(structures.segs) if structures else 'none'}", flush=True)
+    det = Detector(towers, log=lambda s: print(s, flush=True), roads=roads, dem=dem, structures=structures)
     transport = make_transport()
     await transport.start()
     print(f"[detector] started: {transport.describe()}; {len(towers)} towers", flush=True)

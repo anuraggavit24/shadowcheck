@@ -10,6 +10,22 @@ tower, GNSS signal statistics, clock, tyre thermal model) and publishes:
 | `alert`              | label opens / every 15 s / clears | `suspected_attack`, `sensor_fault`, `data_quality` |
 | `challenge_response` | forwarded unchanged          | consumed by the correlator                |
 
+## Real-world data (map matching + terrain)
+
+Run once from the repo root, on a machine with internet:
+
+```powershell
+python tools\fetch_world.py
+```
+
+It writes `data/world/` (real OSRM routes, OpenStreetMap roads, Copernicus terrain grid, towers)
+and copies `roads.json`, `elevation.json`, `towers.csv` into `transforms/detector/world/`.
+Without these files the simulator uses built-in straight routes and the detector skips the
+`off_road` and `altitude_mismatch` checks.
+
+Attribution: map data (c) OpenStreetMap contributors (ODbL); routing by OSRM; elevation from
+Copernicus DEM via Open-Meteo.
+
 ## Run locally (against Kafka)
 
 ```powershell
