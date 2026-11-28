@@ -24,7 +24,8 @@ from transport import make_transport
 from world import Dem, RoadIndex
 
 
-async def run():
+async def run(stop=None):
+    """stop: optional asyncio.Event to end the loop (tests); otherwise SIGINT/SIGTERM do."""
     here = os.path.dirname(os.path.abspath(__file__))
     world = os.getenv("WORLD_DIR", os.path.join(here, "world"))
     towers_path = os.getenv("TOWERS_CSV") or (os.path.join(world, "towers.csv")
@@ -44,7 +45,7 @@ async def run():
     print(f"[detector] started: {transport.describe()}; {len(towers)} towers", flush=True)
 
     publish_state = os.getenv("PUBLISH_VEHICLE_STATE", "true").lower() != "false"
-    stop = asyncio.Event()
+    stop = stop or asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
         try:

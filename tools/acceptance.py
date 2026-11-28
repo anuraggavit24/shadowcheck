@@ -267,7 +267,6 @@ def t7(world):
     print("T7 delivery gate (fake broker; repeat against real Kafka by hand)")
     import asyncio
     import importlib
-    import signal as _signal
     os.environ["WORLD_DIR"] = world
     main = importlib.import_module("main")
 
@@ -286,6 +285,7 @@ def t7(world):
             self.log, self.pending, self.delivered = [], 0, 0
             self.delivery_errors, self.batches, self.n = 0, 0, 0
             self.ack_ok = True
+            self.stop = asyncio.Event()
 
         def describe(self):
             return "fake"
@@ -296,8 +296,7 @@ def t7(world):
         async def fetch(self):
             self.batches += 1
             if self.batches > 40:
-                os.kill(os.getpid(), _signal.SIGINT)
-                await asyncio.sleep(0.01)
+                self.stop.set()                        # end the run (no OS signals: Windows-safe)
                 return []
             self.t += 1.0
             if self.batches == 5:
@@ -331,9 +330,6 @@ def t7(world):
         async def close(self):
             pass
 
-    async def fast_flush_wait(*a, **k):
-        return None
-
     # 1) broker down for 6 flush attempts mid-run, then back: everything delivered, acks after delivery
     fb = FakeBroker(down_flushes=0, reject_at=None)
     orig = FakeBroker.fetch
@@ -345,7 +341,7 @@ def t7(world):
         return r
     FakeBroker.fetch = fetch_with_outage
     main.make_transport = lambda: fb
-    code = asyncio.run(main.run())
+    code = asyncio.run(main.run(stop=fb.stop))
     FakeBroker.fetch = orig
     last_delivered, early = 0, 0
     for kind, i in fb.log:
@@ -358,7 +354,7 @@ def t7(world):
     # 2) broker finally rejects: exit 1 and the failed batch is NOT acked
     fb = FakeBroker(down_flushes=0, reject_at=15)
     main.make_transport = lambda: fb
-    code = asyncio.run(main.run())
+    code = asyncio.run(main.run(stop=fb.stop))
     acked = {i for kind, i in fb.log if kind == "ack"}
     failed_batch_acked = any(i in acked for i in fb.batch_ids)
     check("broker rejects outputs: exit 1, failed batch left uncommitted for re-read",

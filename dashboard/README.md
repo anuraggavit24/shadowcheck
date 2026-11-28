@@ -37,11 +37,12 @@ uvicorn bridge:app --port 8080
 Check `http://localhost:8080/health`: `source` should say `connected`, and `received` should keep
 rising while the simulator runs. If `rejected` rises, the message format doesn't match: see below.
 
-## If fields don't show up
+## Message types it reads
 
-All field names live in one function, `normalize()` in `bridge.py`. It tries several common names for
-each field (for example `vehicle_id`, `vehicle`, `vid`). If a value shows "not reported" in the car
-detail, add the detector's real field name to the matching list there.
+From the detector's output topic: `vehicle_state` (map + car detail), `alert` (Security / Maintenance,
+with `signals_triggered` shown in plain language and the detector's `reason` sentence), and
+`device_reset` (a reset while the car was under suspicion appears in Security; ordinary restarts are a
+note under Maintenance). `challenge` messages are ignored. All field mapping is in `normalize()`.
 
 ## Run with Docker (for an always-on server)
 
@@ -54,4 +55,5 @@ Put HTTPS in front of it (for example Caddy) before sharing the link. Never comm
 
 ## Credits
 
-Map data © OpenStreetMap contributors. Map tiles © CARTO. Map library: Leaflet.
+Map data © OpenStreetMap contributors. Map tiles © CARTO. Map library: Leaflet 1.9.4 (BSD-2-Clause),
+bundled in `static/vendor/leaflet/` so the page does not depend on a CDN.

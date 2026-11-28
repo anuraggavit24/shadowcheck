@@ -61,6 +61,7 @@ SPRT_ACCEPT_H0 = -math.log(1e2)   # accept "still" and restart the test
 # degraded signal (urban canyon / multipath): judged on HDOP and satellite drop
 DEGRADED_HDOP = 2.0
 DEGRADED_SAT_DROP = 3
+SAT_DROP_WINDOW = 3        # ... within this many fixes
 CREEP_MAX_HDOP = 2.0       # only judge creep while signal quality is good (multipath wanders)
 # GPS disagrees with the physical shadow - spoofing OR receiver fault
 KINEMATIC = {"dr_residual", "speed_mismatch", "tower_mismatch", "off_road", "altitude_mismatch"}
@@ -72,6 +73,7 @@ OFF_ROAD_M = 35.0          # GPS this far from any mapped road ...
 ALT_TOL_M = 45.0           # ... or this far above/below the terrain model
 PERSIST_N = 5              # ... for this many consecutive fixes
 STRUCTURE_M = 40.0         # within this of a mapped bridge/tunnel: skip the altitude check
+SUSPICION_TRIGGERS = SPOOF_SIGNATURE | (KINEMATIC - {"dr_residual"})
 FAULT_ONLY = {"gps_dropout", "gps_frozen", "tyre_pressure_loss"}
 HEADING_GAIN = 0.01        # per second: how fast GPS heading corrects the IMU heading when clean
 SUSPICION_HOLD_S = 60      # freeze heading correction this long after any suspicious signal
@@ -93,6 +95,7 @@ TS_MAX_MS = 10 ** 14       # device timestamps are epoch milliseconds
 # messages are late, not wrong: judge them on the device's own clock until the backlog drains.
 LATE_MS = 3000             # this far behind the learned clock offset = late delivery
 LONG_GAP_S = 5.0           # no usable data this long: heading integration is lost, re-seed
+BURST_MAX_STEP_S = 2.0     # largest device time step trusted over arrival time in a burst
 ODO_BACKWARDS_KM = 0.05    # odometer running backwards by more than this = device reset / swap
 
 
@@ -203,6 +206,8 @@ class VehicleState:
         self.psi_resync = False           # re-anchor trusted heading from GPS after a data gap
         self.fixes_since_gap = 0          # GPS heading is only fresh after a few consecutive fixes
         self.straight_n = 0               # consecutive straight-driving fixes (heading seed gate)
+        self.period = 1.0                 # learned message interval (s), used when the clock is suspect
+        self.last_seq_adv = None
         self.resync_ok = 0
         self.prev_gps_heading = None
         self.dt = 1.0
@@ -449,9 +454,11 @@ class Detector:
         sats_now = gps.get("sats") if isinstance(gps.get("sats"), int) else None
         if sats_now is not None:
             st.sats_hist.append(sats_now)
-        med_sats = sorted(st.sats_hist)[len(st.sats_hist) // 2] if st.sats_hist else None
-        if hdop_now > DEGRADED_HDOP or (sats_now is not None and med_sats is not None
-                                    and med_sats - sats_now >= DEGRADED_SAT_DROP):
+        # a canyon/multipath loss is SUDDEN (several satellites within seconds); satellites rising
+        # and setting change the count slowly, which must not switch the dead-reckoning check off
+        before = st.sats_hist[-1 - SAT_DROP_WINDOW] if len(st.sats_hist) > SAT_DROP_WINDOW else None
+        sudden_drop = sats_now is not None and before is not None and before - sats_now >= DEGRADED_SAT_DROP
+        if hdop_now > DEGRADED_HDOP or sudden_drop:
             st.degraded_until = now + 30
         degraded = now < st.degraded_until
         st.last_signals["gps_degraded"] = degraded
@@ -640,7 +647,10 @@ class Detector:
                 std4 = math.sqrt(sum((c - mean4) ** 2 for c in last4) / 4.0)
                 if mean4 > 46.5 and std4 < 0.8 and mean4 - min(prior) > 5.0:
                     sig["gnss_anomaly"] = 0.6
-        if any(k in sig for k in SPOOF_SIGNATURE | KINEMATIC):
+        # freeze GPS heading correction while anything independent of the heading looks wrong.
+        # dr_residual is excluded: it is computed FROM the heading, so letting it freeze the
+        # correction locks in a small heading error after sharp turns and feeds on itself.
+        if any(k in sig for k in SUSPICION_TRIGGERS):
             st.suspicious_until = now + SUSPICION_HOLD_S
         return sig
 
@@ -659,14 +669,29 @@ class Detector:
             st.creep_n = 0
             st.sprt = 0.0
         ts = msg.get("ts")
+        seq = msg.get("seq")
+        seq_step = None
+        if isinstance(seq, int) and not isinstance(seq, bool):
+            if st.last_seq_adv is not None and 0 < seq - st.last_seq_adv <= 10:
+                seq_step = seq - st.last_seq_adv
+            st.last_seq_adv = seq
         dt = dt_recv
-        if isinstance(ts, int) and not isinstance(ts, bool) and 0 < ts < TS_MAX_MS:
+        clock_suspect = any(st.clock_flags)
+        if clock_suspect and seq_step is not None:
+            # the device clock is under suspicion and arrival times jitter: count messages instead,
+            # at the interval learned while the clock was healthy
+            dt = seq_step * st.period
+        elif isinstance(ts, int) and not isinstance(ts, bool) and 0 < ts < TS_MAX_MS:
             if st.last_ts_adv is not None:
                 dt_ts = (ts - st.last_ts_adv) / 1000.0
-                # bursts only compress arrival gaps; a device step that is longer than the
-                # arrival gap (or agrees with it) is the better measure of elapsed time
-                if 0.0 < dt_ts < 10.0 and (abs(dt_ts - dt_recv) < 3.0 or dt_recv < dt_ts):
+                # bursts only compress arrival gaps, so a device step longer than the arrival gap is
+                # trusted - but only up to a plausible message interval: a device clock that JUMPS
+                # (clock attack, resync) must not turn into an 8 s step of yaw integration
+                if 0.0 < dt_ts < 10.0 and (abs(dt_ts - dt_recv) < 3.0 or dt_recv < dt_ts <= BURST_MAX_STEP_S):
                     dt = dt_ts
+                    if seq_step == 1 and not clock_suspect:
+                        st.period += 0.05 * (min(max(dt_ts, 0.2), 5.0) - st.period)
+        if isinstance(ts, int) and not isinstance(ts, bool) and 0 < ts < TS_MAX_MS:
             st.last_ts_adv = ts
         st.dt = min(max(dt, 0.05), LONG_GAP_S)
         st.last_now = now
@@ -857,6 +882,12 @@ class Detector:
                 out.append(self._alert(st, label, "cleared", 0.0, [], "no evidence for "
                                        f"{CLEAR_AFTER_S}s", {}, msg, now, ep))
                 del st.active[label]
+                if label in ("suspected_attack", "sensor_fault"):
+                    # the dead-reckoning window still holds the incident (and a heading that was
+                    # frozen through it); re-seed and start fresh so it can't resurface later
+                    st.hist.clear()
+                    st.dr_flags.clear()
+                    st.psi_resync = True
         st.last_signals["labels"] = sorted(st.active)
         self.stats["alerts"] += len(out)
         return out
@@ -904,6 +935,10 @@ class Detector:
             "lon": gps.get("lon"),
             "gps_speed_kmh": gps.get("speed_kmh"),
             "wheel_speed_kmh": can.get("wheel_speed_kmh"),
+            "cn0_dbhz": gps.get("cn0_dbhz"),
+            "hdop": gps.get("hdop"),
+            "sats": gps.get("sats"),
+            "alt_m": gps.get("alt_m"),
             "tower_id": cell.get("tower_id"),
             "risk": round(1.0 - risk, 3),
             "labels": sorted(st.active),

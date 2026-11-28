@@ -284,7 +284,9 @@ class Vehicle:
         if self.event and self.event["kind"] == "tyre_leak":
             self.leak[self.event["tyre"]] += 0.04 * dt
 
-        self.sats = max(6, min(16, self.sats + self.rng.choice([-1, 0, 0, 0, 1])))
+        # satellites rise and set: the tracked count changes about once every 25 s, not every 2 s
+        if self.rng.random() < 0.04 * dt:
+            self.sats = max(6, min(16, self.sats + self.rng.choice([-1, 1])))
         self.hdop = max(0.6, min(2.0, self.hdop + self.rng.gauss(0, 0.03)))
         self.cn0 = max(34.0, min(46.0, self.cn0 + self.rng.gauss(0, 0.3)))
 

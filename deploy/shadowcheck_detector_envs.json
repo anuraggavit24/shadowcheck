@@ -1,0 +1,93 @@
+[
+  {
+    "env_name": "COMPONENT",
+    "variable_type": "String",
+    "mandatory": true,
+    "default_value": "detector",
+    "about_variable": "Which ShadowCheck part this container runs (simulator|detector|dashboard)"
+  },
+  {
+    "env_name": "TRANSPORT",
+    "variable_type": "String",
+    "mandatory": true,
+    "default_value": "kafka",
+    "about_variable": "Message transport: kafka (direct) or nats"
+  },
+  {
+    "env_name": "KAFKA_BOOTSTRAP_SERVERS",
+    "variable_type": "String",
+    "mandatory": true,
+    "default_value": "20.219.168.118:9093",
+    "about_variable": "Kafka bootstrap server host:port"
+  },
+  {
+    "env_name": "KAFKA_SECURITY_PROTOCOL",
+    "variable_type": "String",
+    "mandatory": true,
+    "default_value": "SASL_PLAINTEXT",
+    "about_variable": "Kafka security protocol"
+  },
+  {
+    "env_name": "KAFKA_SASL_MECHANISM",
+    "variable_type": "String",
+    "mandatory": true,
+    "default_value": "SCRAM-SHA-512",
+    "about_variable": "Kafka SASL mechanism"
+  },
+  {
+    "env_name": "KAFKA_USERNAME",
+    "variable_type": "String",
+    "mandatory": true,
+    "default_value": "team-sentinel",
+    "about_variable": "Kafka username"
+  },
+  {
+    "env_name": "KAFKA_PASSWORD",
+    "variable_type": "Password",
+    "mandatory": true,
+    "default_value": "",
+    "about_variable": "Kafka password - enter in Condense only, never in files"
+  },
+  {
+    "env_name": "INPUT_TOPIC",
+    "variable_type": "String",
+    "mandatory": true,
+    "default_value": "team-sentinel_shadowcheck-telemetry",
+    "about_variable": "Telemetry input topic"
+  },
+  {
+    "env_name": "OUTPUT_TOPIC",
+    "variable_type": "String",
+    "mandatory": true,
+    "default_value": "team-sentinel_shadowcheck-alerts",
+    "about_variable": "Alerts + vehicle_state output topic"
+  },
+  {
+    "env_name": "CHALLENGE_TOPIC",
+    "variable_type": "String",
+    "mandatory": true,
+    "default_value": "team-sentinel_shadowcheck-challenges",
+    "about_variable": "Challenge requests to vehicles"
+  },
+  {
+    "env_name": "CONSUMER_GROUP",
+    "variable_type": "String",
+    "mandatory": true,
+    "default_value": "team-sentinel_shadowcheck-detector-condense",
+    "about_variable": "Consumer group (must start with team-sentinel_)"
+  },
+  {
+    "env_name": "OFFSET_RESET",
+    "variable_type": "String",
+    "mandatory": true,
+    "default_value": "latest",
+    "about_variable": "Where to start with no committed offset"
+  },
+  {
+    "env_name": "PUBLISH_VEHICLE_STATE",
+    "variable_type": "String",
+    "mandatory": true,
+    "default_value": "true",
+    "about_variable": "Also publish per-message vehicle_state (dashboard needs it)"
+  }
+]

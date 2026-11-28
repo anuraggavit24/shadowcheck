@@ -6,8 +6,8 @@ to browsers over a WebSocket. Serves the dashboard page itself.
 
 - Kafka credentials stay on this server; the browser never sees them.
 - The WebSocket is read-only: anything a browser sends is ignored.
-- Every incoming message goes through normalize(). If the detector's field names differ from the
-  candidates listed there, that is the only place to change.
+- Every incoming message goes through normalize(). It reads the ShadowCheck detector's field names
+  first (vehicle_state, alert, device_reset) and falls back to common alternatives.
 
 Run locally:
     pip install -r requirements.txt
@@ -55,6 +55,10 @@ GROUP_ID = os.environ.get("KAFKA_GROUP_ID") or f"team-sentinel_shadowcheck-dashb
 DEMO_FEED = os.environ.get("DEMO_FEED", "0") == "1"
 TRAIL_POINTS = int(os.environ.get("TRAIL_POINTS", "90"))
 RECENT_CLEARED = int(os.environ.get("RECENT_CLEARED", "30"))
+RECENT_EVENTS = int(os.environ.get("RECENT_EVENTS", "30"))
+# message types the detector also writes to this topic that the screen does not use
+IGNORED_TYPES = {"challenge", "challenge_response", "telemetry"}
+LABEL_RANK = ("suspected_attack", "sensor_fault", "data_quality")
 STATIC_DIR = Path(__file__).parent / "static"
 
 # ---------------------------------------------------------------- normalisation (the only place that knows field names)
@@ -85,6 +89,22 @@ def _num(v: Any) -> Optional[float]:
     return f if math.isfinite(f) else None
 
 
+def _secs(v: Any) -> Optional[float]:
+    """Epoch seconds from seconds or milliseconds."""
+    f = _num(v)
+    if f is None or f <= 0:
+        return None
+    return f / 1000.0 if f > 1e12 else f
+
+
+def _kmh(m: dict, kmh_paths: tuple, mps_paths: tuple) -> Optional[float]:
+    v = _num(first(m, *kmh_paths))
+    if v is not None:
+        return v
+    v = _num(first(m, *mps_paths))
+    return v * 3.6 if v is not None else None
+
+
 def _reasons(v: Any) -> list[str]:
     if v is None:
         return []
@@ -103,6 +123,10 @@ def _reasons(v: Any) -> list[str]:
 
 def kind_of(m: dict) -> str:
     k = str(first(m, "type", "kind", "msg_type", "message_type", "event") or "").lower()
+    if k in IGNORED_TYPES:
+        return "ignore"
+    if "reset" in k:
+        return "reset"
     if "alert" in k:
         return "alert"
     if "state" in k:
@@ -120,13 +144,29 @@ def normalize(m: dict) -> Optional[dict]:
     if not isinstance(vid, (str, int)) or isinstance(vid, bool) or str(vid).strip() == "":
         return None
     vid = str(vid).strip()[:32]
-    ts = _num(first(m, "ts", "timestamp", "time", "server_ts", "event_ts")) or time.time()
-    if ts > 1e12:  # milliseconds
-        ts /= 1000.0
+    ts = _secs(first(m, "ts", "timestamp", "time", "server_ts", "event_ts")) or time.time()
+    kind = kind_of(m)
 
-    if kind_of(m) == "alert":
+    if kind == "ignore":
+        return {"kind": "ignore"}
+
+    if kind == "reset":
+        # the vehicle's telematics unit (or the simulator) restarted. Suspicious when the car was
+        # under suspicion at the time: rebooting must not be a way to wipe evidence.
+        return {
+            "kind": "event",
+            "event": "device_reset",
+            "vehicle": vid,
+            "event_id": str(first(m, "msg_id") or f"{vid}:reset:{ts}"),
+            "suspicious": bool(first(m, "suspicious") or False),
+            "reason": str(first(m, "reason") or "reset"),
+            "open_alerts": [str(x) for x in (m.get("open_alerts") or []) if isinstance(x, str)][:6],
+            "ts": ts,
+        }
+
+    if kind == "alert":
         label = str(first(m, "label", "category", "classification", "alert_type") or "unknown")
-        first_ts = _num(first(m, "first_ts", "started_at", "first_seen", "start_ts")) or ts
+        first_ts = _secs(first(m, "active_since", "first_ts", "started_at", "first_seen", "start_ts")) or ts
         return {
             "kind": "alert",
             "vehicle": vid,
@@ -136,29 +176,42 @@ def normalize(m: dict) -> Optional[dict]:
             "label": label,
             "state": str(first(m, "state", "status", "phase", "lifecycle") or "active").lower(),
             "confidence": _num(first(m, "confidence", "conf", "score")),
-            "reasons": _reasons(first(m, "reasons", "evidence", "signals", "checks")),
+            "peak": _num(first(m, "peak_confidence")),
+            "reasons": _reasons(first(m, "signals_triggered", "reasons", "evidence", "signals", "checks")),
+            "summary": str(first(m, "reason", "summary", "description") or "")[:200],
             "ttd_s": _num(first(m, "time_to_detect_s", "ttd_s", "detect_latency_s")),
             "ts": ts,
             "first_ts": first_ts,
         }
 
+    labels = m.get("labels") if isinstance(m.get("labels"), list) else []
+    status = next((lab for lab in LABEL_RANK if lab in labels), None) or \
+        first(m, "status", "label", "classification", "health")
+    tower = first(m, "tower_id", "cell.tower_id", "cell.id")
     return {
         "kind": "state",
         "vehicle": vid,
+        "route": str(first(m, "route_id") or "")[:16] or None,
         "lat": _num(first(m, "lat", "gps.lat", "position.lat", "pos.lat")),
         "lon": _num(first(m, "lon", "lng", "gps.lon", "gps.lng", "position.lon", "pos.lon")),
-        "status": first(m, "status", "label", "classification", "health", "state"),
+        "status": status,
         "degraded": bool(first(m, "gps_degraded", "degraded", "gps.degraded") or False),
-        "gps_speed": _num(first(m, "gps_speed_mps", "gps.speed_mps", "gps.speed", "speed_mps", "speed")),
-        "wheel_speed": _num(first(m, "wheel_speed_mps", "can.wheel_speed_mps", "can.wheel_speed", "wheel_speed")),
+        "warmup": bool(first(m, "warmup") or False),
+        # km/h, the unit the detector and the simulator use
+        "gps_speed": _kmh(m, ("gps_speed_kmh", "gps.speed_kmh"), ("gps_speed_mps", "gps.speed_mps")),
+        "wheel_speed": _kmh(m, ("wheel_speed_kmh", "can.wheel_speed_kmh"),
+                            ("wheel_speed_mps", "can.wheel_speed_mps")),
         "road_dist_m": _num(first(m, "road_dist_m", "world.road_dist_m")),
         "alt_dev_m": _num(first(m, "alt_dev_m", "world.alt_dev_m")),
-        "cn0": _num(first(m, "cn0_mean", "gps.cn0_mean", "gps.cn0", "signal.cn0", "cn0")),
+        "dr_residual_m": _num(first(m, "dr_residual_m")),
+        "tower_dist_m": _num(first(m, "tower_dist_m")),
+        "clock_dev_ms": _num(first(m, "clock_dev_ms")),
+        "cn0": _num(first(m, "cn0_dbhz", "gps.cn0_dbhz", "cn0_mean", "gps.cn0_mean", "cn0")),
         "hdop": _num(first(m, "hdop", "gps.hdop")),
-        "sats": _num(first(m, "sats", "gps.sats", "gps.satellites", "satellites")),
-        "tower": first(m, "tower_id", "cell.tower_id", "cell.id"),
-        "osnma": first(m, "osnma_status", "gps.osnma_status", "osnma"),
-        "confidence": _num(first(m, "confidence", "conf", "trust")),
+        "sats": _num(first(m, "sats", "gps.sats", "satellites")),
+        "tower": str(tower)[:40] if isinstance(tower, (str, int)) else None,
+        "on_structure": bool(first(m, "on_structure") or False),
+        "unmapped_road": bool(first(m, "unmapped_road") or False),
         "ts": ts,
     }
 
@@ -172,6 +225,8 @@ class Hub:
         self.trails: dict[str, deque] = {}
         self.active: dict[str, dict] = {}
         self.cleared: deque = deque(maxlen=RECENT_CLEARED)
+        self.events: deque = deque(maxlen=RECENT_EVENTS)
+        self.ignored = 0
         self.clients: set[WebSocket] = set()
         self.queue: Optional[asyncio.Queue] = None
         self.loop: Optional[asyncio.AbstractEventLoop] = None
@@ -188,12 +243,19 @@ class Hub:
             "trails": {k: list(v) for k, v in self.trails.items()},
             "alerts": list(self.active.values()),
             "cleared": list(self.cleared),
+            "events": list(self.events),
         }
 
     def apply(self, n: dict) -> Optional[dict]:
         """Update state with one normalised message; return the delta to broadcast."""
         self.last_msg = time.time()
         self.received += 1
+        if n["kind"] == "ignore":
+            self.ignored += 1
+            return None
+        if n["kind"] == "event":
+            self.events.appendleft(n)
+            return {"type": "event", "e": n}
         if n["kind"] == "state":
             self.vehicles[n["vehicle"]] = n
             if n["lat"] is not None and n["lon"] is not None:
@@ -298,8 +360,8 @@ def demo_thread(stop: threading.Event) -> None:
     rnd = random.Random(7)
     cars = [{"vid": f"V{i:02d}", "cx": 18.52 + rnd.uniform(-0.08, 0.08), "cy": 73.86 + rnd.uniform(-0.1, 0.1),
              "r": rnd.uniform(0.01, 0.03), "a": rnd.uniform(0, 6.28), "w": rnd.uniform(0.002, 0.006)} for i in range(1, 25)]
-    script = {20: ("V07", "suspected_attack", ["wheels_stopped_gps_moving", "tower_mismatch"], 0.84),
-              35: ("V15", "sensor_fault", ["gps_frozen", "normal_signal"], 0.71)}
+    script = {20: ("V07", "suspected_attack", ["position_jump", "tower_mismatch"], 0.84),
+              35: ("V15", "sensor_fault", ["gps_frozen"], 0.71)}
     t = 0
     while not stop.is_set():
         t += 1
@@ -307,19 +369,22 @@ def demo_thread(stop: threading.Event) -> None:
             c["a"] += c["w"]
             lat, lon = c["cx"] + c["r"] * math.cos(c["a"]), c["cy"] + c["r"] * math.sin(c["a"])
             hub.push_threadsafe({"type": "vehicle_state", "vehicle_id": c["vid"], "lat": lat, "lon": lon,
-                                 "gps": {"speed_mps": 11.0, "cn0_mean": 41.5, "hdop": 0.9, "sats": 11},
-                                 "can": {"wheel_speed_mps": 11.0}, "road_dist_m": 4.0, "alt_dev_m": 3.0,
-                                 "cell": {"tower_id": "T12"}, "osnma_status": "not_supported", "ts": time.time()})
+                                 "gps_speed_kmh": 40.0, "wheel_speed_kmh": 40.2, "cn0_dbhz": 41.5,
+                                 "hdop": 0.9, "sats": 11, "road_dist_m": 4.0, "alt_dev_m": 3.0,
+                                 "dr_residual_m": 6.0, "tower_dist_m": 900.0, "tower_id": "T12",
+                                 "labels": [], "ts": int(time.time() * 1000)})
         cycle = t % 80
         for start, (vid, label, reasons, conf) in script.items():
             aid = f"demo-{vid}-{t // 80}"
             if cycle == start:
                 hub.push_threadsafe({"type": "alert", "alert_id": aid, "vehicle_id": vid, "label": label,
-                                     "state": "active", "confidence": conf, "reasons": reasons,
-                                     "time_to_detect_s": 4, "ts": time.time()})
+                                     "state": "active", "confidence": conf, "signals_triggered": reasons,
+                                     "reason": "demo alert", "active_since": int(time.time() * 1000),
+                                     "ts": int(time.time() * 1000)})
             elif cycle == start + 25:
                 hub.push_threadsafe({"type": "alert", "alert_id": aid, "vehicle_id": vid, "label": label,
-                                     "state": "cleared", "confidence": conf, "reasons": reasons, "ts": time.time()})
+                                     "state": "cleared", "confidence": 0.0, "signals_triggered": [],
+                                     "reason": "demo cleared", "ts": int(time.time() * 1000)})
         stop.wait(1.0)
 
 
@@ -372,7 +437,8 @@ async def index() -> FileResponse:
 async def health() -> JSONResponse:
     age = time.time() - hub.last_msg if hub.last_msg else None
     return JSONResponse({"source": hub.kafka_status, "demo": DEMO_FEED, "lastMessageAgeS": age,
-                         "received": hub.received, "rejected": hub.rejected, "vehicles": len(hub.vehicles),
+                         "received": hub.received, "rejected": hub.rejected, "ignored": hub.ignored,
+                         "vehicles": len(hub.vehicles),
                          "activeAlerts": len(hub.active), "viewers": len(hub.clients)})
 
 
