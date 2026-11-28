@@ -69,6 +69,9 @@ async def run():
                 dest = "challenge" if ev.get("type") == "challenge" else "main"
                 key = str(ev.get("vehicle_id", "")).encode()
                 await transport.publish(dest, key, json.dumps(ev).encode())
+                if ev.get("type") == "device_reset":
+                    print(f"[reset] {ev['vehicle_id']} {ev['reason']} seq {ev['previous_seq']}->{ev['seq']}"
+                          f"{' SUSPICIOUS' if ev['suspicious'] else ''}", flush=True)
                 if ev.get("type") == "alert":
                     print(f"[alert] {ev['vehicle_id']} {ev['label']} {ev['state']} "
                           f"conf={ev['confidence']} {ev['signals_triggered']}", flush=True)
@@ -76,7 +79,7 @@ async def run():
         if time.time() - last_stats >= 10:
             s = det.stats
             print(f"[detector] in={s['in']} telemetry={s['telemetry']} dup={s['duplicates']} "
-                  f"invalid={s['invalid']} alerts={s['alerts']} fwd={s['forwarded']} bad_json={bad_json} "
+                  f"invalid={s['invalid']} resets={s['resets']} alerts={s['alerts']} fwd={s['forwarded']} bad_json={bad_json} "
                   f"vehicles={len(det.vehicles)}", flush=True)
             last_stats = time.time()
     await transport.close()

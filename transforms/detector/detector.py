@@ -75,6 +75,9 @@ STRUCTURE_M = 40.0         # within this of a mapped bridge/tunnel: skip the alt
 FAULT_ONLY = {"gps_dropout", "gps_frozen", "tyre_pressure_loss"}
 HEADING_GAIN = 0.01        # per second: how fast GPS heading corrects the IMU heading when clean
 SUSPICION_HOLD_S = 60      # freeze heading correction this long after any suspicious signal
+SEED_STRAIGHT_N = 3        # trusted heading is seeded from GPS only after this many straight fixes:
+SEED_MAX_YAW_DPS = 1.5     #   GPS heading lags in a turn, and a seed taken mid-turn is several
+SEED_MAX_HDG_STEP = 2.0    #   degrees off, which dead reckoning turns into ~100 m within two minutes
 
 DR_WINDOW_S = 120          # dead-reckoning window
 DR_MIN_SPAN_S = 60         # need at least this much history to evaluate
@@ -82,6 +85,7 @@ WARMUP_S = 60              # history needed before full confidence
 CLEAR_AFTER_S = 20         # label clears after this long without evidence
 REEMIT_EVERY_S = 15        # active alerts are re-published at most this often
 DEDUP_CAPACITY = 100_000
+ODO_BACKWARDS_KM = 0.05    # odometer running backwards by more than this = device reset / swap
 
 
 # ---------------------------------------------------------------- geo
@@ -173,6 +177,8 @@ class VehicleState:
         self.recover_until = 0.0          # after a receiver fault, the snap-back is not a jump
         self.psi_resync = False           # re-anchor trusted heading from GPS after a data gap
         self.fixes_since_gap = 0          # GPS heading is only fresh after a few consecutive fixes
+        self.straight_n = 0               # consecutive straight-driving fixes (heading seed gate)
+        self.prev_gps_heading = None
         self.dt = 1.0
         self.last_dpsi = 0.0
         self.last_ts_adv = None
@@ -201,6 +207,8 @@ class VehicleState:
         self.jump_until = 0.0
         self.active = {}                  # label -> episode dict
         self.last_signals = {}
+        self.last_seq = None              # per-vehicle message counter (Kafka key = vehicle_id keeps order)
+        self.last_odo_km = None
 
 
 class Detector:
@@ -213,7 +221,7 @@ class Detector:
         self.vehicles = {}
         self.seen = OrderedDict()
         self.stats = {"in": 0, "telemetry": 0, "duplicates": 0, "invalid": 0,
-                      "alerts": 0, "forwarded": 0, "ignored": 0}
+                      "alerts": 0, "forwarded": 0, "ignored": 0, "resets": 0}
 
     # -- public -------------------------------------------------------------
     def process(self, msg, now):
@@ -252,6 +260,17 @@ class Detector:
             if len(self.seen) > DEDUP_CAPACITY:
                 self.seen.popitem(last=False)
 
+        reason = self._reset_reason(st, msg)
+        if reason:
+            st, ev = self._reset(st, msg, now, reason)
+            out.append(ev)
+        seq = msg.get("seq")
+        if isinstance(seq, int) and not isinstance(seq, bool):
+            st.last_seq = seq
+        can = msg.get("can") if isinstance(msg.get("can"), dict) else {}
+        if _num(can.get("odometer_km"), 0):
+            st.last_odo_km = float(can["odometer_km"])
+
         self._advance(st, msg, now)                   # time step + IMU heading, even for bad messages
         problems = validate(msg)
         if problems:
@@ -268,6 +287,53 @@ class Detector:
         out += self._decide(st, now, signals, dq=False, msg=msg)
         out.append(self._vehicle_state(st, msg, now, signals))
         return out
+
+    # -- device reset ---------------------------------------------------------
+    @staticmethod
+    def _reset_reason(st, msg):
+        """Telematics unit (or simulator) restarted: its counters went backwards."""
+        seq = msg.get("seq")
+        if (isinstance(seq, int) and not isinstance(seq, bool) and st.last_seq is not None
+                and seq < st.last_seq):
+            return "seq_restart"
+        can = msg.get("can") if isinstance(msg.get("can"), dict) else {}
+        odo = can.get("odometer_km")
+        if _num(odo, 0) and st.last_odo_km is not None and float(odo) < st.last_odo_km - ODO_BACKWARDS_KM:
+            return "odometer_backwards"
+        return None
+
+    def _reset(self, old, msg, now, reason):
+        """Start the vehicle from a clean state. Baselines learned before the reset (tyres, clock
+        offset, heading, dead-reckoning history, stop fits) belong to the old session and would
+        raise false alerts. Open alerts are carried over so they close through the normal
+        lifecycle (a 'cleared' message) instead of vanishing. A reset while the car was under
+        suspicion is reported as suspicious: rebooting must not be a way to wipe evidence."""
+        st = VehicleState(old.vid, now)
+        st.route_id = old.route_id
+        st.active = old.active
+        suspicious = "suspected_attack" in old.active or now < old.suspicious_until
+        if suspicious:
+            st.suspicious_until = now + SUSPICION_HOLD_S   # GPS heading must not steer the new state
+        self.vehicles[old.vid] = st
+        self.stats["resets"] += 1
+        self.log(f"[detector] {old.vid} device reset ({reason}): state rebuilt, warm-up {WARMUP_S}s"
+                 f"{' - SUSPICIOUS (car was under suspicion)' if suspicious else ''}")
+        can = msg.get("can") if isinstance(msg.get("can"), dict) else {}
+        return st, {
+            "msg_id": str(uuid.uuid4()),
+            "type": "device_reset",
+            "source": "shadowcheck-detector",
+            "vehicle_id": old.vid,
+            "route_id": old.route_id,
+            "ts": int(now * 1000),
+            "reason": reason,
+            "previous_seq": old.last_seq,
+            "seq": msg.get("seq"),
+            "previous_odometer_km": old.last_odo_km,
+            "odometer_km": can.get("odometer_km"),
+            "suspicious": suspicious,
+            "open_alerts": sorted(old.active),
+        }
 
     # -- checks -------------------------------------------------------------
     def _check(self, st, msg, now):
@@ -348,10 +414,17 @@ class Detector:
         gps_heading = float(gps["heading_deg"])
         st.fixes_since_gap += 1
         moving = wheel_kmh > 10.0 and st.fixes_since_gap >= 3
+        hdg_step = (abs(((gps_heading - st.prev_gps_heading + 540.0) % 360.0) - 180.0)
+                    if st.prev_gps_heading is not None else 999.0)
+        st.prev_gps_heading = gps_heading
+        straight = moving and abs(dpsi) / max(dt, 0.05) < SEED_MAX_YAW_DPS and hdg_step < SEED_MAX_HDG_STEP
+        st.straight_n = st.straight_n + 1 if straight else 0
         if st.psi is None or (st.psi_resync and moving and now >= st.suspicious_until):
-            if moving:
+            if st.straight_n >= SEED_STRAIGHT_N:
                 st.psi = gps_heading
                 st.psi_resync = False
+                st.hist.clear()           # history so far used the unconfirmed heading
+                st.dr_flags.clear()
         else:
             if moving and now >= st.suspicious_until:
                 err = ((gps_heading - st.psi + 540.0) % 360.0) - 180.0
