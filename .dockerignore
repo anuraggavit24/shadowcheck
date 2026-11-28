@@ -1,0 +1,6 @@
+.git
+data
+simulator
+tools
+**/.env
+**/__pycache__
