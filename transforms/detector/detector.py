@@ -87,6 +87,9 @@ WEIGHTS = {
 SPOOF_SIGNATURE = {"position_jump", "gnss_anomaly", "clock_anomaly", "creep_while_stopped",
                    "jump_while_stopped", "osnma_lost", "challenge_failed", "sensor_tampered",
                    "audit_confirmed", "gnss_interference", "constellation_split"}
+# signatures that only show a GPS fix moving while the car is still. Real multipath at a standstill
+# produces them too, so on their own they are a maintenance check plus a challenge, not an attack.
+STATIONARY_SIGNATURE = {"creep_while_stopped", "jump_while_stopped"}
 # stationary check: wheels and IMU say the car is still, so the GPS fix must not move.
 # Odometer/tyre errors scale with distance driven and are zero when stopped; a spoofer's
 # drift grows with time and keeps going at a red light.
@@ -158,6 +161,11 @@ SEED_MAX_HDG_STEP = 2.0    #   degrees off, which dead reckoning turns into ~100
 RESYNC_GAIN = 0.2          # per second: on winding roads (no straight stretch) converge on GPS heading
 RESYNC_OK_DEG = 3.0        #   until it agrees within this ...
 RESYNC_OK_N = 10           #   ... for this many consecutive fixes
+GYRO_CHUNK_S = 60          # accepted straight fix-pairs are summed into chunks of this many seconds
+GYRO_BIAS_ALPHA = 0.2      # weight per chunk once enough chunks are known
+GYRO_BIAS_MAX = 0.5        # deg/s: a learned bias beyond this is rejected (a fault, not calibration)
+GYRO_BIAS_DEADZONE = 0.03  # deg/s: smaller estimates are estimation noise and are not applied
+GYRO_BIAS_MIN_S = 120      # straight driving needed before any bias is applied
 
 DR_WINDOW_S = 120          # dead-reckoning window
 DR_MIN_SPAN_S = 60         # need at least this much history to evaluate
@@ -388,6 +396,14 @@ class VehicleState:
         self.prev_gps_heading = None
         self.dt = 1.0
         self.last_dpsi = 0.0
+        self.last_yaw_raw = 0.0           # gyro yaw rate as reported (deg/s), before bias removal
+        self.gyro_bias = 0.0              # learned gyro zero offset (deg/s), clamped
+        self.gyro_applied = 0.0           # the part of it used in heading integration (dead zone, warm-up)
+        self.gyro_bias_n = 0              # chunks learned from
+        self.gyro_bias_s = 0.0            # straight seconds learned from
+        self.gyro_chunk = {"span": 0.0, "gyro": 0.0, "gps": 0.0}   # accepted pairs in progress
+        self.gyro_prev_clean = False      # the previous message was clean straight driving
+        self.gyro_prev_now = None
         self.last_ts_adv = None
         self.fix_hist = deque(maxlen=10)  # (lat, lon, odo_m) for frozen-receiver check
         self.offroad_n = 0
@@ -794,6 +810,7 @@ class Detector:
         dpsi = st.last_dpsi
         if not gps.get("fix"):
             st.fixes_since_gap = 0
+            st.gyro_prev_clean = False
             st.no_fix += 1
             st.recover_until = now + 15
             st.psi_resync = True
@@ -886,10 +903,31 @@ class Detector:
         gps_heading = float(gps["heading_deg"])
         st.fixes_since_gap += 1
         moving = wheel_kmh > 10.0 and st.fixes_since_gap >= 3
-        hdg_step = (abs(((gps_heading - st.prev_gps_heading + 540.0) % 360.0) - 180.0)
-                    if st.prev_gps_heading is not None else 999.0)
+        signed_step = (((gps_heading - st.prev_gps_heading + 540.0) % 360.0) - 180.0
+                       if st.prev_gps_heading is not None else None)
+        hdg_step = abs(signed_step) if signed_step is not None else 999.0
         st.prev_gps_heading = gps_heading
         straight = moving and abs(dpsi) / max(dt, 0.05) < SEED_MAX_YAW_DPS and hdg_step < SEED_MAX_HDG_STEP
+        # per-car gyro bias. A fix-pair is accepted only when both of its fixes are clean straight driving
+        # and they are consecutive messages. Accepted pairs are summed: the mean gyro error is
+        # (sum of gyro*dt - sum of GPS heading steps) / sum of dt, and GNSS noise averages out. A single
+        # bad fix costs only the pairs it touches, never the whole stretch. Only clean, unsuspicious,
+        # unflagged driving counts, so a spoofer cannot steer the bias and a broken gyro cannot be absorbed.
+        learn = (straight and signed_step is not None and abs(st.last_yaw_raw) < SEED_MAX_YAW_DPS
+                 and wheel_kmh > 20.0 and now >= st.suspicious_until
+                 and not st.last_signals.get("gps_degraded")
+                 and "gyro" not in self.maint.excluded(st, now))
+        pair = (learn and st.gyro_prev_clean and st.gyro_prev_now is not None
+                and abs((now - st.gyro_prev_now) - dt) < 0.3)
+        if pair:
+            ch = st.gyro_chunk
+            ch["span"] += dt
+            ch["gyro"] += st.last_yaw_raw * dt
+            ch["gps"] += signed_step
+            if ch["span"] >= GYRO_CHUNK_S:
+                self._close_gyro_chunk(st)
+        st.gyro_prev_clean = learn
+        st.gyro_prev_now = now
         st.straight_n = st.straight_n + 1 if straight else 0
         if st.psi is None or (st.psi_resync and moving and now >= st.suspicious_until):
             if st.straight_n >= SEED_STRAIGHT_N:
@@ -1112,6 +1150,20 @@ class Detector:
         return sig
 
     # -- Round 5 checks -------------------------------------------------------
+    def _close_gyro_chunk(self, st):
+        """Fold one chunk of accepted straight fix-pairs into the learned gyro bias."""
+        ch = st.gyro_chunk
+        st.gyro_chunk = {"span": 0.0, "gyro": 0.0, "gps": 0.0}
+        if ch["span"] <= 0.0:
+            return
+        sample = (ch["gyro"] - ch["gps"]) / ch["span"]
+        st.gyro_bias_n += 1
+        st.gyro_bias_s += ch["span"]
+        alpha = max(1.0 / (st.gyro_bias_n + 1), GYRO_BIAS_ALPHA)
+        st.gyro_bias = max(-GYRO_BIAS_MAX, min(GYRO_BIAS_MAX, st.gyro_bias + alpha * (sample - st.gyro_bias)))
+        applied = st.gyro_bias_s >= GYRO_BIAS_MIN_S and abs(st.gyro_bias) >= GYRO_BIAS_DEADZONE
+        st.gyro_applied = st.gyro_bias if applied else 0.0
+
     def _check_agc(self, st, gps, now, sig):
         """AGC (automatic gain control) of the GNSS front end. Satellites are far below the noise floor,
         so the AGC level is set by noise; extra RF power in the band (a jammer, or a spoofer transmitting
@@ -1277,7 +1329,8 @@ class Detector:
         st.last_now = now
         imu = msg.get("imu") if isinstance(msg.get("imu"), dict) else {}
         yaw = imu.get("yaw_rate_dps")
-        st.last_dpsi = float(yaw) * st.dt if _num(yaw, -720, 720) else 0.0
+        st.last_yaw_raw = float(yaw) if _num(yaw, -720, 720) else 0.0
+        st.last_dpsi = (st.last_yaw_raw - st.gyro_applied) * st.dt if _num(yaw, -720, 720) else 0.0
         if not _num(yaw, -720, 720):
             st.psi_resync = True
         if st.psi is not None:
@@ -1460,7 +1513,13 @@ class Detector:
         frozen_fault = "gps_frozen" in signals and "gnss_anomaly" not in signals and not rf
         if (frozen_fault or "gps_dropout" in signals) and not rf:
             st.receiver_fault_until = now + 120     # a receiver symptom: don't extend an attack over it
-        if has_signature and conf >= 0.35 and not frozen_fault:
+        # a stationary GPS signature alone is not an attack: it goes to maintenance (below), and it
+        # triggers a challenge. Only corroborating evidence (challenge, audit, signal, tower) makes an attack.
+        spoof_keys = {k for k in attack_sig if k in SPOOF_SIGNATURE}
+        uncorroborated = bool(spoof_keys) and spoof_keys <= STATIONARY_SIGNATURE
+        fresh_attack = False
+        if has_signature and conf >= 0.35 and not frozen_fault and not uncorroborated:
+            fresh_attack = True
             labels["suspected_attack"] = (round(conf * damp, 3), sorted(attack_sig),
                                           self._reason(attack_sig))
         elif attack_sig and not frozen_fault and now < st.attack_recent_until and \
@@ -1472,12 +1531,18 @@ class Detector:
                                           + self._reason(attack_sig))
         elif attack_sig and not has_signature and st.last_signals.get("gps_degraded") and not frozen_fault:
             pass   # urban canyon / multipath: environment, not a vehicle fault (flagged in vehicle_state)
+        elif uncorroborated and not frozen_fault:
+            labels["sensor_fault"] = (round(min(0.9, conf + 0.2) * damp, 3), sorted(spoof_keys),
+                                      "GPS moves while the car is stopped; no corroborating evidence yet: "
+                                      "maintenance check, challenge requested before any attack call")
         elif attack_sig and ((not has_signature and signal_known) or frozen_fault):
             # GPS disagrees with wheels/IMU but the signal looks normal and the tower agrees:
             # receiver fault, not spoofing. Goes to maintenance.
             labels["sensor_fault"] = (round(min(0.9, conf + 0.2) * damp, 3), sorted(attack_sig),
                                       "GPS inconsistent with wheel/IMU, normal GNSS signal, tower agrees")
-        if "suspected_attack" in labels:
+        if fresh_attack:
+            # only a fresh, corroborated attack opens the window; a 'continuing' label must not extend it,
+            # or one false alarm chains into minutes of heading-error alerts labelled as attack
             st.attack_recent_until = now + ATTACK_STICKY_S
         faults = {k: v for k, v in signals.items() if k in FAULT_ONLY}
         if "suspected_attack" in labels:

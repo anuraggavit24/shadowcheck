@@ -1,0 +1,596 @@
+{
+ "mode": "clean",
+ "vehicle_hours": 3.277,
+ "false_alarm_episodes": {
+  "sensor_fault": 45,
+  "suspected_attack": 1
+ },
+ "per_vehicle_hour": 14.038,
+ "signals": {
+  "dr_residual": 27,
+  "imu_accel_fault": 34,
+  "gyro_fault": 1,
+  "receiver_disagreement": 2,
+  "gnss_anomaly": 1
+ },
+ "vehicles": [
+  {
+   "file": "comma_chunk1.jsonl",
+   "vehicle": "C2K_b0c9d2_0",
+   "hours": 0.149,
+   "episodes": [
+    {
+     "label": "sensor_fault",
+     "start_s": 72,
+     "dur_s": 93,
+     "signals": {
+      "dr_residual": 7
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "start_s": 361,
+     "dur_s": 125,
+     "signals": {
+      "dr_residual": 9
+     }
+    }
+   ],
+   "detector_errors": 0,
+   "invalid": 0
+  },
+  {
+   "file": "comma_chunk1.jsonl",
+   "vehicle": "C2K_b0c9d2_1",
+   "hours": 0.133,
+   "episodes": [],
+   "detector_errors": 0,
+   "invalid": 0
+  },
+  {
+   "file": "comma_chunk1.jsonl",
+   "vehicle": "C2K_b0c9d2_2",
+   "hours": 0.083,
+   "episodes": [
+    {
+     "label": "sensor_fault",
+     "start_s": 29,
+     "dur_s": 127,
+     "signals": {
+      "imu_accel_fault": 9,
+      "dr_residual": 1
+     }
+    }
+   ],
+   "detector_errors": 0,
+   "invalid": 0
+  },
+  {
+   "file": "comma_chunk1.jsonl",
+   "vehicle": "C2K_b0c9d2_3",
+   "hours": 0.072,
+   "episodes": [
+    {
+     "label": "sensor_fault",
+     "start_s": 29,
+     "dur_s": 221,
+     "signals": {
+      "imu_accel_fault": 15
+     }
+    }
+   ],
+   "detector_errors": 0,
+   "invalid": 0
+  },
+  {
+   "file": "comma_chunk1.jsonl",
+   "vehicle": "C2K_b0c9d2_4",
+   "hours": 0.033,
+   "episodes": [
+    {
+     "label": "sensor_fault",
+     "start_s": 29,
+     "dur_s": 78,
+     "signals": {
+      "imu_accel_fault": 6
+     }
+    }
+   ],
+   "detector_errors": 0,
+   "invalid": 0
+  },
+  {
+   "file": "comma_chunk1.jsonl",
+   "vehicle": "C2K_b0c9d2_5",
+   "hours": 0.149,
+   "episodes": [
+    {
+     "label": "sensor_fault",
+     "start_s": 360,
+     "dur_s": 172,
+     "signals": {
+      "gyro_fault": 12,
+      "imu_accel_fault": 10
+     }
+    }
+   ],
+   "detector_errors": 0,
+   "invalid": 0
+  },
+  {
+   "file": "comma_chunk1.jsonl",
+   "vehicle": "C2K_b0c9d2_6",
+   "hours": 0.166,
+   "episodes": [
+    {
+     "label": "sensor_fault",
+     "start_s": 75,
+     "dur_s": 232,
+     "signals": {
+      "dr_residual": 14,
+      "imu_accel_fault": 7
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "start_s": 383,
+     "dur_s": 30,
+     "signals": {
+      "imu_accel_fault": 3
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "start_s": 535,
+     "dur_s": 62,
+     "signals": {
+      "imu_accel_fault": 5,
+      "dr_residual": 3
+     }
+    }
+   ],
+   "detector_errors": 0,
+   "invalid": 0
+  },
+  {
+   "file": "comma_chunk1.jsonl",
+   "vehicle": "C2K_b0c9d2_7",
+   "hours": 0.149,
+   "episodes": [
+    {
+     "label": "sensor_fault",
+     "start_s": 261,
+     "dur_s": 31,
+     "signals": {
+      "imu_accel_fault": 3
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "start_s": 447,
+     "dur_s": 78,
+     "signals": {
+      "imu_accel_fault": 5,
+      "dr_residual": 3
+     }
+    }
+   ],
+   "detector_errors": 0,
+   "invalid": 0
+  },
+  {
+   "file": "comma_chunk1.jsonl",
+   "vehicle": "C2K_b0c9d2_8",
+   "hours": 0.166,
+   "episodes": [
+    {
+     "label": "sensor_fault",
+     "start_s": 377,
+     "dur_s": 139,
+     "signals": {
+      "dr_residual": 10,
+      "imu_accel_fault": 3
+     }
+    }
+   ],
+   "detector_errors": 0,
+   "invalid": 0
+  },
+  {
+   "file": "comma_chunk1.jsonl",
+   "vehicle": "C2K_b0c9d2_9",
+   "hours": 0.199,
+   "episodes": [
+    {
+     "label": "sensor_fault",
+     "start_s": 66,
+     "dur_s": 411,
+     "signals": {
+      "dr_residual": 23,
+      "imu_accel_fault": 10
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "start_s": 615,
+     "dur_s": 94,
+     "signals": {
+      "dr_residual": 7
+     }
+    }
+   ],
+   "detector_errors": 0,
+   "invalid": 0
+  },
+  {
+   "file": "comma_chunk1.jsonl",
+   "vehicle": "C2K_b0c9d2_10",
+   "hours": 0.216,
+   "episodes": [
+    {
+     "label": "sensor_fault",
+     "start_s": 94,
+     "dur_s": 0,
+     "signals": {
+      "receiver_disagreement": 1
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "start_s": 123,
+     "dur_s": 0,
+     "signals": {
+      "receiver_disagreement": 1
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "start_s": 412,
+     "dur_s": 172,
+     "signals": {
+      "dr_residual": 12,
+      "imu_accel_fault": 5
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "start_s": 746,
+     "dur_s": 31,
+     "signals": {
+      "imu_accel_fault": 3
+     }
+    }
+   ],
+   "detector_errors": 0,
+   "invalid": 0
+  },
+  {
+   "file": "comma_chunk1.jsonl",
+   "vehicle": "C2K_b0c9d2_11",
+   "hours": 0.216,
+   "episodes": [
+    {
+     "label": "sensor_fault",
+     "start_s": 73,
+     "dur_s": 32,
+     "signals": {
+      "imu_accel_fault": 3
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "start_s": 314,
+     "dur_s": 187,
+     "signals": {
+      "dr_residual": 12,
+      "imu_accel_fault": 9
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "start_s": 712,
+     "dur_s": 63,
+     "signals": {
+      "imu_accel_fault": 5
+     }
+    }
+   ],
+   "detector_errors": 0,
+   "invalid": 0
+  },
+  {
+   "file": "comma_chunk1.jsonl",
+   "vehicle": "C2K_b0c9d2_12",
+   "hours": 0.199,
+   "episodes": [
+    {
+     "label": "sensor_fault",
+     "start_s": 77,
+     "dur_s": 32,
+     "signals": {
+      "imu_accel_fault": 3
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "start_s": 400,
+     "dur_s": 123,
+     "signals": {
+      "imu_accel_fault": 5,
+      "dr_residual": 5
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "start_s": 653,
+     "dur_s": 63,
+     "signals": {
+      "imu_accel_fault": 5,
+      "dr_residual": 2
+     }
+    }
+   ],
+   "detector_errors": 0,
+   "invalid": 0
+  },
+  {
+   "file": "comma_chunk1.jsonl",
+   "vehicle": "C2K_b0c9d2_13",
+   "hours": 0.166,
+   "episodes": [
+    {
+     "label": "sensor_fault",
+     "start_s": 29,
+     "dur_s": 16,
+     "signals": {
+      "imu_accel_fault": 2
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "start_s": 407,
+     "dur_s": 62,
+     "signals": {
+      "imu_accel_fault": 4,
+      "dr_residual": 2
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "start_s": 569,
+     "dur_s": 15,
+     "signals": {
+      "imu_accel_fault": 2
+     }
+    }
+   ],
+   "detector_errors": 0,
+   "invalid": 0
+  },
+  {
+   "file": "comma_chunk1.jsonl",
+   "vehicle": "C2K_b0c9d2_14",
+   "hours": 0.216,
+   "episodes": [
+    {
+     "label": "sensor_fault",
+     "start_s": 66,
+     "dur_s": 497,
+     "signals": {
+      "dr_residual": 33,
+      "imu_accel_fault": 16
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "start_s": 667,
+     "dur_s": 109,
+     "signals": {
+      "dr_residual": 8,
+      "imu_accel_fault": 2
+     }
+    }
+   ],
+   "detector_errors": 0,
+   "invalid": 0
+  },
+  {
+   "file": "comma_chunk1.jsonl",
+   "vehicle": "C2K_b0c9d2_15",
+   "hours": 0.216,
+   "episodes": [
+    {
+     "label": "sensor_fault",
+     "start_s": 29,
+     "dur_s": 32,
+     "signals": {
+      "imu_accel_fault": 3
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "start_s": 174,
+     "dur_s": 0,
+     "signals": {
+      "dr_residual": 1
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "start_s": 412,
+     "dur_s": 144,
+     "signals": {
+      "dr_residual": 10,
+      "imu_accel_fault": 6
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "start_s": 653,
+     "dur_s": 0,
+     "signals": {
+      "dr_residual": 1
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "start_s": 748,
+     "dur_s": 16,
+     "signals": {
+      "dr_residual": 2
+     }
+    }
+   ],
+   "detector_errors": 0,
+   "invalid": 0
+  },
+  {
+   "file": "comma_chunk1.jsonl",
+   "vehicle": "C2K_b0c9d2_16",
+   "hours": 0.133,
+   "episodes": [
+    {
+     "label": "sensor_fault",
+     "start_s": 73,
+     "dur_s": 0,
+     "signals": {
+      "dr_residual": 1
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "start_s": 180,
+     "dur_s": 124,
+     "signals": {
+      "dr_residual": 9,
+      "imu_accel_fault": 5
+     }
+    },
+    {
+     "label": "suspected_attack",
+     "start_s": 313,
+     "dur_s": 156,
+     "signals": {
+      "dr_residual": 11,
+      "gnss_anomaly": 2
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "start_s": 326,
+     "dur_s": 46,
+     "signals": {
+      "imu_accel_fault": 4
+     }
+    }
+   ],
+   "detector_errors": 0,
+   "invalid": 0
+  },
+  {
+   "file": "comma_chunk1.jsonl",
+   "vehicle": "C2K_b0c9d2_17",
+   "hours": 0.066,
+   "episodes": [
+    {
+     "label": "sensor_fault",
+     "start_s": 76,
+     "dur_s": 31,
+     "signals": {
+      "dr_residual": 3
+     }
+    }
+   ],
+   "detector_errors": 0,
+   "invalid": 0
+  },
+  {
+   "file": "comma_chunk1.jsonl",
+   "vehicle": "C2K_b0c9d2_18",
+   "hours": 0.249,
+   "episodes": [
+    {
+     "label": "sensor_fault",
+     "start_s": 48,
+     "dur_s": 452,
+     "signals": {
+      "imu_accel_fault": 17,
+      "dr_residual": 26
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "start_s": 585,
+     "dur_s": 302,
+     "signals": {
+      "imu_accel_fault": 8,
+      "dr_residual": 17
+     }
+    }
+   ],
+   "detector_errors": 0,
+   "invalid": 0
+  },
+  {
+   "file": "comma_chunk1.jsonl",
+   "vehicle": "C2K_b0c9d2_19",
+   "hours": 0.149,
+   "episodes": [
+    {
+     "label": "sensor_fault",
+     "start_s": 54,
+     "dur_s": 31,
+     "signals": {
+      "imu_accel_fault": 3
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "start_s": 454,
+     "dur_s": 77,
+     "signals": {
+      "imu_accel_fault": 6
+     }
+    }
+   ],
+   "detector_errors": 0,
+   "invalid": 0
+  },
+  {
+   "file": "comma_chunk1.jsonl",
+   "vehicle": "C2K_b0c9d2_20",
+   "hours": 0.149,
+   "episodes": [
+    {
+     "label": "sensor_fault",
+     "start_s": 195,
+     "dur_s": 31,
+     "signals": {
+      "dr_residual": 3
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "start_s": 252,
+     "dur_s": 46,
+     "signals": {
+      "imu_accel_fault": 4
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "start_s": 495,
+     "dur_s": 32,
+     "signals": {
+      "imu_accel_fault": 3
+     }
+    }
+   ],
+   "detector_errors": 0,
+   "invalid": 0
+  }
+ ],
+ "files": [
+  "comma_chunk1.jsonl"
+ ]
+}

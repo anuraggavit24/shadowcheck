@@ -1,0 +1,642 @@
+{
+ "mode": "inject",
+ "attack_s": 300.0,
+ "drift_rate_ms": 1.0,
+ "summary": {
+  "jump": {
+   "trials": 10,
+   "detected": 4,
+   "attack_label": 0,
+   "median_latency_s": 173.7,
+   "signals": {
+    "imu_accel_fault": 4,
+    "dr_residual": 3
+   }
+  },
+  "drift": {
+   "trials": 10,
+   "detected": 6,
+   "attack_label": 0,
+   "median_latency_s": 186.9,
+   "signals": {
+    "imu_accel_fault": 5,
+    "dr_residual": 4
+   }
+  },
+  "freeze": {
+   "trials": 10,
+   "detected": 9,
+   "attack_label": 0,
+   "median_latency_s": 8.9,
+   "signals": {
+    "speed_mismatch": 9,
+    "gps_frozen": 8,
+    "dr_residual": 5,
+    "imu_accel_fault": 4
+   }
+  },
+  "bigjump": {
+   "trials": 10,
+   "detected": 8,
+   "attack_label": 2,
+   "median_latency_s": 176.9,
+   "signals": {
+    "dr_residual": 6,
+    "imu_accel_fault": 6
+   }
+  }
+ },
+ "false_alarms_before_attack": {
+  "sensor_fault": 38
+ },
+ "trials": {
+  "jump": [
+   {
+    "file": "comma_chunk1.jsonl",
+    "vehicle": "C2K_b0c9d2_19",
+    "t0": 1534541149599,
+    "dur_s": 298,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "comma_chunk1.jsonl",
+    "vehicle": "C2K_b0c9d2_1",
+    "t0": 1532674850100,
+    "dur_s": 238,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "comma_chunk1.jsonl",
+    "vehicle": "C2K_b0c9d2_2",
+    "t0": 1532888602200,
+    "dur_s": 58,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "comma_chunk1.jsonl",
+    "vehicle": "C2K_b0c9d2_14",
+    "t0": 1534269673623,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "comma_chunk1.jsonl",
+    "vehicle": "C2K_b0c9d2_10",
+    "t0": 1533253838077,
+    "dur_s": 300,
+    "detected": true,
+    "latency_s": 173.7,
+    "labels": [
+     "sensor_fault"
+    ],
+    "offset_m_at_detection": 1000,
+    "signals": {
+     "dr_residual": 9,
+     "imu_accel_fault": 6
+    }
+   },
+   {
+    "file": "comma_chunk1.jsonl",
+    "vehicle": "C2K_b0c9d2_1",
+    "t0": 1532674850100,
+    "dur_s": 238,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "comma_chunk1.jsonl",
+    "vehicle": "C2K_b0c9d2_15",
+    "t0": 1534305040358,
+    "dur_s": 300,
+    "detected": true,
+    "latency_s": 83.5,
+    "labels": [
+     "sensor_fault"
+    ],
+    "offset_m_at_detection": 1000,
+    "signals": {
+     "dr_residual": 10,
+     "imu_accel_fault": 6
+    }
+   },
+   {
+    "file": "comma_chunk1.jsonl",
+    "vehicle": "C2K_b0c9d2_1",
+    "t0": 1532674850100,
+    "dur_s": 238,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "comma_chunk1.jsonl",
+    "vehicle": "C2K_b0c9d2_15",
+    "t0": 1534304901940,
+    "dur_s": 300,
+    "detected": true,
+    "latency_s": 222.0,
+    "labels": [
+     "sensor_fault"
+    ],
+    "offset_m_at_detection": 1000,
+    "signals": {
+     "dr_residual": 6,
+     "imu_accel_fault": 7
+    }
+   },
+   {
+    "file": "comma_chunk1.jsonl",
+    "vehicle": "C2K_b0c9d2_18",
+    "t0": 1534534780692,
+    "dur_s": 300,
+    "detected": true,
+    "latency_s": 76.9,
+    "labels": [
+     "sensor_fault"
+    ],
+    "offset_m_at_detection": 1000,
+    "signals": {
+     "imu_accel_fault": 7
+    }
+   }
+  ],
+  "drift": [
+   {
+    "file": "comma_chunk1.jsonl",
+    "vehicle": "C2K_b0c9d2_9",
+    "t0": 1533226064508,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "comma_chunk1.jsonl",
+    "vehicle": "C2K_b0c9d2_13",
+    "t0": 1533966514766,
+    "dur_s": 300,
+    "detected": true,
+    "latency_s": 278.0,
+    "labels": [
+     "sensor_fault"
+    ],
+    "offset_m_at_detection": 278,
+    "signals": {
+     "dr_residual": 1
+    }
+   },
+   {
+    "file": "comma_chunk1.jsonl",
+    "vehicle": "C2K_b0c9d2_14",
+    "t0": 1534269753330,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "comma_chunk1.jsonl",
+    "vehicle": "C2K_b0c9d2_10",
+    "t0": 1533253915119,
+    "dur_s": 300,
+    "detected": true,
+    "latency_s": 96.7,
+    "labels": [
+     "sensor_fault"
+    ],
+    "offset_m_at_detection": 97,
+    "signals": {
+     "dr_residual": 13,
+     "imu_accel_fault": 5
+    }
+   },
+   {
+    "file": "comma_chunk1.jsonl",
+    "vehicle": "C2K_b0c9d2_6",
+    "t0": 1532984051831,
+    "dur_s": 300,
+    "detected": true,
+    "latency_s": 163.5,
+    "labels": [
+     "sensor_fault"
+    ],
+    "offset_m_at_detection": 164,
+    "signals": {
+     "imu_accel_fault": 3
+    }
+   },
+   {
+    "file": "comma_chunk1.jsonl",
+    "vehicle": "C2K_b0c9d2_19",
+    "t0": 1534541149599,
+    "dur_s": 298,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "comma_chunk1.jsonl",
+    "vehicle": "C2K_b0c9d2_2",
+    "t0": 1532888602200,
+    "dur_s": 58,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "comma_chunk1.jsonl",
+    "vehicle": "C2K_b0c9d2_15",
+    "t0": 1534304910299,
+    "dur_s": 300,
+    "detected": true,
+    "latency_s": 214.6,
+    "labels": [
+     "sensor_fault"
+    ],
+    "offset_m_at_detection": 215,
+    "signals": {
+     "dr_residual": 6,
+     "imu_accel_fault": 7
+    }
+   },
+   {
+    "file": "comma_chunk1.jsonl",
+    "vehicle": "C2K_b0c9d2_6",
+    "t0": 1532984063145,
+    "dur_s": 300,
+    "detected": true,
+    "latency_s": 152.2,
+    "labels": [
+     "sensor_fault"
+    ],
+    "offset_m_at_detection": 152,
+    "signals": {
+     "imu_accel_fault": 3
+    }
+   },
+   {
+    "file": "comma_chunk1.jsonl",
+    "vehicle": "C2K_b0c9d2_18",
+    "t0": 1534534848667,
+    "dur_s": 300,
+    "detected": true,
+    "latency_s": 186.9,
+    "labels": [
+     "sensor_fault"
+    ],
+    "offset_m_at_detection": 187,
+    "signals": {
+     "imu_accel_fault": 3,
+     "dr_residual": 4
+    }
+   }
+  ],
+  "freeze": [
+   {
+    "file": "comma_chunk1.jsonl",
+    "vehicle": "C2K_b0c9d2_7",
+    "t0": 1533095911299,
+    "dur_s": 298,
+    "detected": true,
+    "latency_s": 8.9,
+    "labels": [
+     "sensor_fault"
+    ],
+    "offset_m_at_detection": null,
+    "signals": {
+     "gps_frozen": 12,
+     "speed_mismatch": 12
+    }
+   },
+   {
+    "file": "comma_chunk1.jsonl",
+    "vehicle": "C2K_b0c9d2_12",
+    "t0": 1533576941687,
+    "dur_s": 300,
+    "detected": true,
+    "latency_s": 4.8,
+    "labels": [
+     "sensor_fault"
+    ],
+    "offset_m_at_detection": null,
+    "signals": {
+     "speed_mismatch": 20,
+     "dr_residual": 14,
+     "gps_frozen": 19,
+     "imu_accel_fault": 9
+    }
+   },
+   {
+    "file": "comma_chunk1.jsonl",
+    "vehicle": "C2K_b0c9d2_10",
+    "t0": 1533253962767,
+    "dur_s": 300,
+    "detected": true,
+    "latency_s": 4.0,
+    "labels": [
+     "sensor_fault"
+    ],
+    "offset_m_at_detection": null,
+    "signals": {
+     "speed_mismatch": 17,
+     "gps_frozen": 15,
+     "dr_residual": 13,
+     "imu_accel_fault": 5
+    }
+   },
+   {
+    "file": "comma_chunk1.jsonl",
+    "vehicle": "C2K_b0c9d2_19",
+    "t0": 1534541149599,
+    "dur_s": 298,
+    "detected": true,
+    "latency_s": 4.0,
+    "labels": [
+     "sensor_fault"
+    ],
+    "offset_m_at_detection": null,
+    "signals": {
+     "speed_mismatch": 15,
+     "dr_residual": 3,
+     "gps_frozen": 14
+    }
+   },
+   {
+    "file": "comma_chunk1.jsonl",
+    "vehicle": "C2K_b0c9d2_6",
+    "t0": 1532984045991,
+    "dur_s": 300,
+    "detected": true,
+    "latency_s": 287.3,
+    "labels": [
+     "sensor_fault"
+    ],
+    "offset_m_at_detection": null,
+    "signals": {
+     "speed_mismatch": 1
+    }
+   },
+   {
+    "file": "comma_chunk1.jsonl",
+    "vehicle": "C2K_b0c9d2_10",
+    "t0": 1533254005634,
+    "dur_s": 300,
+    "detected": true,
+    "latency_s": 4.2,
+    "labels": [
+     "sensor_fault"
+    ],
+    "offset_m_at_detection": null,
+    "signals": {
+     "speed_mismatch": 14,
+     "dr_residual": 12,
+     "gps_frozen": 12,
+     "imu_accel_fault": 6
+    }
+   },
+   {
+    "file": "comma_chunk1.jsonl",
+    "vehicle": "C2K_b0c9d2_10",
+    "t0": 1533253795238,
+    "dur_s": 300,
+    "detected": true,
+    "latency_s": 9.6,
+    "labels": [
+     "sensor_fault"
+    ],
+    "offset_m_at_detection": null,
+    "signals": {
+     "gps_frozen": 19,
+     "speed_mismatch": 19,
+     "dr_residual": 8,
+     "imu_accel_fault": 7
+    }
+   },
+   {
+    "file": "comma_chunk1.jsonl",
+    "vehicle": "C2K_b0c9d2_9",
+    "t0": 1533226186370,
+    "dur_s": 300,
+    "detected": true,
+    "latency_s": 256.3,
+    "labels": [
+     "sensor_fault"
+    ],
+    "offset_m_at_detection": null,
+    "signals": {
+     "speed_mismatch": 3,
+     "gps_frozen": 2
+    }
+   },
+   {
+    "file": "comma_chunk1.jsonl",
+    "vehicle": "C2K_b0c9d2_18",
+    "t0": 1534534887223,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "comma_chunk1.jsonl",
+    "vehicle": "C2K_b0c9d2_2",
+    "t0": 1532888602200,
+    "dur_s": 58,
+    "detected": true,
+    "latency_s": 8.9,
+    "labels": [
+     "sensor_fault"
+    ],
+    "offset_m_at_detection": null,
+    "signals": {
+     "gps_frozen": 4,
+     "speed_mismatch": 4
+    }
+   }
+  ],
+  "bigjump": [
+   {
+    "file": "comma_chunk1.jsonl",
+    "vehicle": "C2K_b0c9d2_13",
+    "t0": 1533966544172,
+    "dur_s": 300,
+    "detected": true,
+    "latency_s": 160.6,
+    "labels": [
+     "sensor_fault"
+    ],
+    "offset_m_at_detection": 50000,
+    "signals": {
+     "dr_residual": 2,
+     "imu_accel_fault": 4
+    }
+   },
+   {
+    "file": "comma_chunk1.jsonl",
+    "vehicle": "C2K_b0c9d2_14",
+    "t0": 1534269847539,
+    "dur_s": 300,
+    "detected": true,
+    "latency_s": 79.2,
+    "labels": [
+     "sensor_fault",
+     "suspected_attack"
+    ],
+    "offset_m_at_detection": 50000,
+    "signals": {
+     "imu_accel_fault": 7,
+     "dr_residual": 4
+    }
+   },
+   {
+    "file": "comma_chunk1.jsonl",
+    "vehicle": "C2K_b0c9d2_15",
+    "t0": 1534304985201,
+    "dur_s": 300,
+    "detected": true,
+    "latency_s": 138.7,
+    "labels": [
+     "sensor_fault"
+    ],
+    "offset_m_at_detection": 50000,
+    "signals": {
+     "dr_residual": 10,
+     "imu_accel_fault": 7
+    }
+   },
+   {
+    "file": "comma_chunk1.jsonl",
+    "vehicle": "C2K_b0c9d2_6",
+    "t0": 1532984016981,
+    "dur_s": 300,
+    "detected": true,
+    "latency_s": 198.3,
+    "labels": [
+     "sensor_fault",
+     "suspected_attack"
+    ],
+    "offset_m_at_detection": 50000,
+    "signals": {
+     "imu_accel_fault": 3
+    }
+   },
+   {
+    "file": "comma_chunk1.jsonl",
+    "vehicle": "C2K_b0c9d2_8",
+    "t0": 1533183727542,
+    "dur_s": 300,
+    "detected": true,
+    "latency_s": 181.0,
+    "labels": [
+     "sensor_fault"
+    ],
+    "offset_m_at_detection": 50000,
+    "signals": {
+     "dr_residual": 8
+    }
+   },
+   {
+    "file": "comma_chunk1.jsonl",
+    "vehicle": "C2K_b0c9d2_3",
+    "t0": 1532892764200,
+    "dur_s": 19,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "comma_chunk1.jsonl",
+    "vehicle": "C2K_b0c9d2_3",
+    "t0": 1532892764200,
+    "dur_s": 19,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "comma_chunk1.jsonl",
+    "vehicle": "C2K_b0c9d2_20",
+    "t0": 1534543181600,
+    "dur_s": 298,
+    "detected": true,
+    "latency_s": 72.0,
+    "labels": [
+     "sensor_fault"
+    ],
+    "offset_m_at_detection": 50000,
+    "signals": {
+     "imu_accel_fault": 4
+    }
+   },
+   {
+    "file": "comma_chunk1.jsonl",
+    "vehicle": "C2K_b0c9d2_13",
+    "t0": 1533966517560,
+    "dur_s": 300,
+    "detected": true,
+    "latency_s": 272.2,
+    "labels": [
+     "sensor_fault"
+    ],
+    "offset_m_at_detection": 50000,
+    "signals": {
+     "dr_residual": 2,
+     "imu_accel_fault": 1
+    }
+   },
+   {
+    "file": "comma_chunk1.jsonl",
+    "vehicle": "C2K_b0c9d2_0",
+    "t0": 1532671799100,
+    "dur_s": 298,
+    "detected": true,
+    "latency_s": 176.9,
+    "labels": [
+     "sensor_fault"
+    ],
+    "offset_m_at_detection": 50000,
+    "signals": {
+     "dr_residual": 8
+    }
+   }
+  ]
+ },
+ "files": [
+  "comma_chunk1.jsonl"
+ ]
+}

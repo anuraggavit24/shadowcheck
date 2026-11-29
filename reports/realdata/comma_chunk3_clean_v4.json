@@ -1,0 +1,453 @@
+{
+ "mode": "clean",
+ "vehicle_hours": 3.399,
+ "false_alarm_episodes": {
+  "sensor_fault": 31
+ },
+ "per_vehicle_hour": 9.121,
+ "signals": {
+  "dr_residual": 21,
+  "gyro_fault": 6,
+  "creep_while_stopped": 6
+ },
+ "vehicles": [
+  {
+   "file": "comma_chunk3.jsonl",
+   "vehicle": "C2K_99c94d_0",
+   "hours": 0.233,
+   "episodes": [
+    {
+     "label": "sensor_fault",
+     "start_s": 109,
+     "dur_s": 718,
+     "signals": {
+      "dr_residual": 47
+     }
+    }
+   ],
+   "detector_errors": 0,
+   "invalid": 0
+  },
+  {
+   "file": "comma_chunk3.jsonl",
+   "vehicle": "C2K_99c94d_1",
+   "hours": 0.179,
+   "episodes": [
+    {
+     "label": "sensor_fault",
+     "start_s": 61,
+     "dur_s": 579,
+     "signals": {
+      "gyro_fault": 38
+     }
+    }
+   ],
+   "detector_errors": 0,
+   "invalid": 0
+  },
+  {
+   "file": "comma_chunk3.jsonl",
+   "vehicle": "C2K_99c94d_2",
+   "hours": 0.066,
+   "episodes": [
+    {
+     "label": "sensor_fault",
+     "start_s": 189,
+     "dur_s": 45,
+     "signals": {
+      "dr_residual": 4
+     }
+    }
+   ],
+   "detector_errors": 0,
+   "invalid": 0
+  },
+  {
+   "file": "comma_chunk3.jsonl",
+   "vehicle": "C2K_99c94d_3",
+   "hours": 0.047,
+   "episodes": [
+    {
+     "label": "sensor_fault",
+     "start_s": 8,
+     "dur_s": 15,
+     "signals": {
+      "creep_while_stopped": 2
+     }
+    }
+   ],
+   "detector_errors": 0,
+   "invalid": 0
+  },
+  {
+   "file": "comma_chunk3.jsonl",
+   "vehicle": "C2K_99c94d_4",
+   "hours": 0.166,
+   "episodes": [
+    {
+     "label": "sensor_fault",
+     "start_s": 282,
+     "dur_s": 281,
+     "signals": {
+      "dr_residual": 19
+     }
+    }
+   ],
+   "detector_errors": 0,
+   "invalid": 0
+  },
+  {
+   "file": "comma_chunk3.jsonl",
+   "vehicle": "C2K_99c94d_5",
+   "hours": 0.249,
+   "episodes": [
+    {
+     "label": "sensor_fault",
+     "start_s": 124,
+     "dur_s": 170,
+     "signals": {
+      "dr_residual": 12
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "start_s": 518,
+     "dur_s": 0,
+     "signals": {
+      "dr_residual": 1
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "start_s": 633,
+     "dur_s": 263,
+     "signals": {
+      "dr_residual": 18
+     }
+    }
+   ],
+   "detector_errors": 0,
+   "invalid": 0
+  },
+  {
+   "file": "comma_chunk3.jsonl",
+   "vehicle": "C2K_99c94d_6",
+   "hours": 0.033,
+   "episodes": [
+    {
+     "label": "sensor_fault",
+     "start_s": 30,
+     "dur_s": 79,
+     "signals": {
+      "gyro_fault": 6
+     }
+    }
+   ],
+   "detector_errors": 0,
+   "invalid": 0
+  },
+  {
+   "file": "comma_chunk3.jsonl",
+   "vehicle": "C2K_99c94d_7",
+   "hours": 0.033,
+   "episodes": [],
+   "detector_errors": 0,
+   "invalid": 0
+  },
+  {
+   "file": "comma_chunk3.jsonl",
+   "vehicle": "C2K_99c94d_8",
+   "hours": 0.283,
+   "episodes": [
+    {
+     "label": "sensor_fault",
+     "start_s": 99,
+     "dur_s": 126,
+     "signals": {
+      "dr_residual": 7,
+      "creep_while_stopped": 2
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "start_s": 453,
+     "dur_s": 356,
+     "signals": {
+      "dr_residual": 24
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "start_s": 1014,
+     "dur_s": 0,
+     "signals": {
+      "dr_residual": 1
+     }
+    }
+   ],
+   "detector_errors": 0,
+   "invalid": 0
+  },
+  {
+   "file": "comma_chunk3.jsonl",
+   "vehicle": "C2K_99c94d_9",
+   "hours": 0.216,
+   "episodes": [
+    {
+     "label": "sensor_fault",
+     "start_s": 69,
+     "dur_s": 125,
+     "signals": {
+      "dr_residual": 9
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "start_s": 396,
+     "dur_s": 16,
+     "signals": {
+      "dr_residual": 2
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "start_s": 584,
+     "dur_s": 16,
+     "signals": {
+      "creep_while_stopped": 2
+     }
+    }
+   ],
+   "detector_errors": 0,
+   "invalid": 0
+  },
+  {
+   "file": "comma_chunk3.jsonl",
+   "vehicle": "C2K_99c94d_10",
+   "hours": 0.233,
+   "episodes": [
+    {
+     "label": "sensor_fault",
+     "start_s": 70,
+     "dur_s": 110,
+     "signals": {
+      "dr_residual": 8
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "start_s": 338,
+     "dur_s": 15,
+     "signals": {
+      "dr_residual": 2
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "start_s": 458,
+     "dur_s": 374,
+     "signals": {
+      "dr_residual": 25
+     }
+    }
+   ],
+   "detector_errors": 0,
+   "invalid": 0
+  },
+  {
+   "file": "comma_chunk3.jsonl",
+   "vehicle": "C2K_99c94d_11",
+   "hours": 0.216,
+   "episodes": [
+    {
+     "label": "sensor_fault",
+     "start_s": 30,
+     "dur_s": 736,
+     "signals": {
+      "gyro_fault": 48
+     }
+    }
+   ],
+   "detector_errors": 0,
+   "invalid": 0
+  },
+  {
+   "file": "comma_chunk3.jsonl",
+   "vehicle": "C2K_99c94d_12",
+   "hours": 0.016,
+   "episodes": [],
+   "detector_errors": 0,
+   "invalid": 0
+  },
+  {
+   "file": "comma_chunk3.jsonl",
+   "vehicle": "C2K_99c94d_13",
+   "hours": 0.033,
+   "episodes": [],
+   "detector_errors": 0,
+   "invalid": 0
+  },
+  {
+   "file": "comma_chunk3.jsonl",
+   "vehicle": "C2K_99c94d_14",
+   "hours": 0.199,
+   "episodes": [
+    {
+     "label": "sensor_fault",
+     "start_s": 376,
+     "dur_s": 217,
+     "signals": {
+      "dr_residual": 15
+     }
+    }
+   ],
+   "detector_errors": 0,
+   "invalid": 0
+  },
+  {
+   "file": "comma_chunk3.jsonl",
+   "vehicle": "C2K_99c94d_15",
+   "hours": 0.199,
+   "episodes": [
+    {
+     "label": "sensor_fault",
+     "start_s": 30,
+     "dur_s": 687,
+     "signals": {
+      "gyro_fault": 45
+     }
+    }
+   ],
+   "detector_errors": 0,
+   "invalid": 0
+  },
+  {
+   "file": "comma_chunk3.jsonl",
+   "vehicle": "C2K_99c94d_16",
+   "hours": 0.199,
+   "episodes": [
+    {
+     "label": "sensor_fault",
+     "start_s": 66,
+     "dur_s": 30,
+     "signals": {
+      "dr_residual": 3
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "start_s": 191,
+     "dur_s": 185,
+     "signals": {
+      "dr_residual": 13
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "start_s": 550,
+     "dur_s": 157,
+     "signals": {
+      "dr_residual": 11
+     }
+    }
+   ],
+   "detector_errors": 0,
+   "invalid": 0
+  },
+  {
+   "file": "comma_chunk3.jsonl",
+   "vehicle": "C2K_99c94d_17",
+   "hours": 0.349,
+   "episodes": [
+    {
+     "label": "sensor_fault",
+     "start_s": 69,
+     "dur_s": 313,
+     "signals": {
+      "dr_residual": 21
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "start_s": 481,
+     "dur_s": 93,
+     "signals": {
+      "dr_residual": 7
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "start_s": 697,
+     "dur_s": 79,
+     "signals": {
+      "dr_residual": 6
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "start_s": 970,
+     "dur_s": 15,
+     "signals": {
+      "creep_while_stopped": 2
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "start_s": 1129,
+     "dur_s": 15,
+     "signals": {
+      "creep_while_stopped": 2
+     }
+    }
+   ],
+   "detector_errors": 0,
+   "invalid": 0
+  },
+  {
+   "file": "comma_chunk3.jsonl",
+   "vehicle": "C2K_99c94d_18",
+   "hours": 0.299,
+   "episodes": [
+    {
+     "label": "sensor_fault",
+     "start_s": 66,
+     "dur_s": 1007,
+     "signals": {
+      "gyro_fault": 66,
+      "creep_while_stopped": 2
+     }
+    }
+   ],
+   "detector_errors": 0,
+   "invalid": 0
+  },
+  {
+   "file": "comma_chunk3.jsonl",
+   "vehicle": "C2K_99c94d_19",
+   "hours": 0.049,
+   "episodes": [],
+   "detector_errors": 0,
+   "invalid": 0
+  },
+  {
+   "file": "comma_chunk3.jsonl",
+   "vehicle": "C2K_99c94d_20",
+   "hours": 0.099,
+   "episodes": [
+    {
+     "label": "sensor_fault",
+     "start_s": 30,
+     "dur_s": 313,
+     "signals": {
+      "gyro_fault": 21
+     }
+    }
+   ],
+   "detector_errors": 0,
+   "invalid": 0
+  }
+ ],
+ "files": [
+  "comma_chunk3.jsonl"
+ ]
+}
