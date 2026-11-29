@@ -51,6 +51,8 @@ class KafkaTransport:
         base = {"bootstrap.servers": env("KAFKA_BOOTSTRAP_SERVERS", required=True),
                 "security.protocol": proto,
                 "client.id": env("KAFKA_CLIENT_ID", "shadowcheck-detector")}
+        if proto.endswith("SSL") and env("KAFKA_CA_FILE"):
+            base["ssl.ca.location"] = env("KAFKA_CA_FILE")     # production: SASL_SSL with the broker's CA
         if proto.startswith("SASL"):
             base["sasl.mechanism"] = env("KAFKA_SASL_MECHANISM", "SCRAM-SHA-512")
             base["sasl.username"] = env("KAFKA_USERNAME", required=True)
@@ -66,8 +68,13 @@ class KafkaTransport:
                                   "enable.auto.commit": True,
                                   "enable.auto.offset.store": False})
         # retries are internal to the client; an output only fails after delivery.timeout.ms
-        self.producer = Producer({**base, "linger.ms": 20, "acks": "all",
-                                  "delivery.timeout.ms": int(env("DELIVERY_TIMEOUT_MS", "120000"))})
+        prod = {**base, "linger.ms": 20, "acks": "all",
+                "delivery.timeout.ms": int(env("DELIVERY_TIMEOUT_MS", "120000"))}
+        # idempotent producer: no duplicates from client retries. Opt-in, because some managed brokers
+        # need an extra ACL for it and a refusal would stop the detector (not verified on Condense).
+        if env("KAFKA_IDEMPOTENCE", "false").lower() in ("1", "true", "yes", "on"):
+            prod["enable.idempotence"] = True
+        self.producer = Producer(prod)
         self.delivery_errors = 0
         self.loop = None
 

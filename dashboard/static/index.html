@@ -63,6 +63,17 @@
   .cleared { font-size: 12px; color: var(--muted); margin-top: 6px; }
   .leaflet-container { font: inherit; }
   #map.darken-tiles .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(0.85) contrast(0.9); }
+  .ticket { background: var(--panel-2); border-radius: 8px; padding: 8px 10px; margin-top: 8px; border-left: 3px solid var(--fault); }
+  .ticket.high { border-left-color: var(--attack); } .ticket.low { border-left-color: var(--degraded); }
+  .ticket .top { display: flex; justify-content: space-between; gap: 8px; }
+  .ticket .car { font-weight: 600; } .ticket .meta { color: var(--muted); font-size: 12px; }
+  .ticket .reasons { color: var(--text); font-size: 12.5px; margin-top: 2px; }
+  table.audit { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 6px; }
+  table.audit td, table.audit th { padding: 2px 4px; border-bottom: 1px solid var(--line); text-align: left; }
+  table.audit th { color: var(--muted); font-weight: 500; }
+  .band-agrees { color: var(--ok); } .band-evidence { color: var(--fault); } .band-far { color: var(--attack); font-weight: 600; }
+  .band-skipped, .band-n\/a { color: var(--muted); }
+  .conn.warn .dot { background: var(--fault) !important; }
   @media (max-width: 900px) { main { grid-template-columns: 1fr; height: auto; } #map { height: 55vh; } aside { border-left: 0; } }
 </style>
 </head>
@@ -95,6 +106,7 @@
     <section class="panel maintenance">
       <h2>Maintenance <span class="n" id="n-maint">0 active</span></h2>
       <div id="list-maint"><div class="empty">No sensor faults right now.</div></div>
+      <div id="list-tickets"></div>
     </section>
     <section class="panel detail" id="detail">
       <h2 id="detail-title">Car detail</h2>
@@ -114,7 +126,9 @@
         <li>Watch the cars drive on real Pune roads.</li>
         <li>Launch an attack from the attack console (or the simulator: <code>attack V07 jump</code>).</li>
         <li>See it flagged here with the reasons, and how fast it was caught.</li>
-        <li>Broken sensors go to Maintenance; only attacks reach Security. Suspicious cars are challenged for extra readings.</li>
+        <li>Broken sensors go to Maintenance with a repair ticket, and are left out of the security checks so they can't fake an attack.</li>
+        <li>Click a car to see its latest trip audit: distance, time, fuel, tyres and RPM between cell towers, and where it handed over versus where the fleet usually does.</li>
+        <li>The planned-trip car (V25) also shows the simulator's true track as a dashed white line. The detector never sees that line.</li>
       </ol>
     </section>
     <section class="panel">
@@ -162,9 +176,21 @@
     wheel_speed_invalid: "Wheel speed invalid", odometer_invalid: "Odometer invalid", rpm_invalid: "Engine RPM invalid",
     tyres_invalid: "Tyre data invalid", msg_id_invalid: "Message id invalid", seq_invalid: "Sequence number invalid",
     cell_invalid: "Cell data invalid", seq_restart: "Message counter restarted", odometer_backwards: "Odometer ran backwards",
+    sensor_tampered: "A signed sensor reading was changed after signing",
+    sensor_signature_missing: "Sensor readings arrived without signatures",
+    wheel_sensor_fault: "Wheel-speed sensor broken", odometer_fault: "Odometer broken", gyro_fault: "Gyro drifting",
+    tyre_sensor_fault: "Tyre sensor stuck", fuel_sensor_fault: "Fuel sender stuck", rpm_sensor_fault: "Engine-speed sensor stuck",
+    imu_accel_fault: "Accelerometer disagrees with wheel speed", can_inconsistent: "Trip audit: vehicle sensors disagree",
+    audit_gps_inconsistent: "Trip audit: GPS disagrees with sensors and cells", audit_confirmed: "Trip audit confirmed by a cell challenge",
+    challenge_disagrees: "Cell signals fit the GPS position poorly", odometer_rollback: "Odometer went backwards",
+    tyre_reading_jump: "Tyre reading jumped instantly", altitude_impossible: "Altitude impossible for a road",
+    cell_signal_inconsistent: "Cell signal strength contradicts the GPS distance",
+    fuel_reading_rise: "Fuel level rose while driving", fuel_invalid: "Fuel level invalid",
   };
   const INC_NAMES = { regional_spoof: "Regional spoofing", single_spoof: "Single-car spoofing", suspected_jamming: "Suspected jamming" };
   const plain = (code) => REASONS[code] || String(code).replace(/_/g, " ");
+  // Leaflet renders tooltip STRINGS as HTML; tooltips get a text-only element instead
+  const tip = (text) => { const e = document.createElement("span"); e.textContent = String(text); return e; };
   const cat = (label) => {
     const l = String(label || "").toLowerCase();
     if (l.includes("attack") || l.includes("spoof")) return "attack";
@@ -202,6 +228,8 @@
   const vehicles = new Map(), markers = new Map(), trails = new Map(), alerts = new Map();
   const incidents = new Map(), reports = new Map(), upgrades = new Map(), challenges = new Map(), evidence = new Map();
   const incLayers = new Map();
+  const tickets = new Map(), audits = new Map(), truth = new Map(), truthLines = new Map();
+  let auditLayer = null, connState = "connecting";
   let selected = null, fitted = false, lastMsg = 0, cleared = [], events = [], demo = false;
   const EVENT_SHOW_S = 300, INC_SHOW_CLOSED_S = 120;
 
@@ -236,7 +264,7 @@
     let m = markers.get(vid);
     if (!m) {
       m = L.circleMarker([v.lat, v.lon], { radius: 7, weight: 2, color: "#0f1216", fillOpacity: 1 }).addTo(map);
-      m.bindTooltip(vid, { direction: "top", offset: [0, -6] });
+      m.bindTooltip(tip(vid), { direction: "top", offset: [0, -6] });
       m.on("click", () => select(vid));
       markers.set(vid, m);
     }
@@ -340,21 +368,21 @@
       const label = i.type === "suspected_jamming" ? "estimated jammer area" : "estimated transmitter area";
       ls.push(L.circle([i.center.lat, i.center.lon], { radius: i.radius_m || 500, color: col, weight: 2, dashArray: "6 6",
         fillColor: col, fillOpacity: faded ? 0.03 : 0.10, opacity: faded ? 0.4 : 0.9 })
-        .bindTooltip(`${INC_NAMES[i.type] || i.type}: ${label}`, { sticky: true }).addTo(map));
+        .bindTooltip(tip(`${INC_NAMES[i.type] || i.type}: ${label}`), { sticky: true }).addTo(map));
       if (i.type !== "single_spoof") {
         ls.push(L.circleMarker([i.center.lat, i.center.lon], { radius: 5, color: col, fillColor: col, fillOpacity: 1 })
-          .bindTooltip(label).addTo(map));
+          .bindTooltip(tip(label)).addTo(map));
       }
       if (i.collapsed && i.reported_center) {
         ls.push(L.circleMarker([i.reported_center.lat, i.reported_center.lon], { radius: 8, color: col, weight: 2, fill: false })
-          .bindTooltip("where the victims were told they are").addTo(map));
+          .bindTooltip(tip("where the victims were told they are")).addTo(map));
         ls.push(L.polyline([[i.center.lat, i.center.lon], [i.reported_center.lat, i.reported_center.lon]],
           { color: col, weight: 1, dashArray: "3 6", opacity: 0.8 }).addTo(map));
       }
       if (!faded) for (const w of i.witnesses || []) {
         const v = vehicles.get(w);
         if (v && v.lat !== null) ls.push(L.circleMarker([v.lat, v.lon], { radius: 13, color: COLORS.normal, weight: 2, fill: false, opacity: 0.8 })
-          .bindTooltip(`${w}: healthy witness, sees nothing unusual`).addTo(map));
+          .bindTooltip(tip(`${w}: healthy witness, sees nothing unusual`)).addTo(map));
       }
       incLayers.set(i.incident_id, ls);
     }
@@ -377,7 +405,14 @@
     const clearedHtml = cleared.length ? `<div class="cleared">Recently cleared: ${cleared.slice(0, 5).map((a) => esc(a.vehicle) + " " + esc(String(a.label).replace(/_/g, " "))).join(", ")}</div>` : "";
     document.getElementById("list-maint").innerHTML = (maint.length ? maint.map(alertCard).join("") : '<div class="empty">No sensor faults right now.</div>') + resetHtml + clearedHtml;
     document.getElementById("n-security").textContent = `${sec.length + susp.length + jams.length} active`;
-    document.getElementById("n-maint").textContent = `${maint.length} active`;
+    const tk = [...tickets.values()].sort((x, y) => (y.ts || 0) - (x.ts || 0));
+    document.getElementById("list-tickets").innerHTML = tk.map((t) => `<div class="ticket ${esc(t.severity)}" data-vid="${esc(t.vehicle)}">
+      <div class="top"><span class="car">${esc(t.vehicle)} · repair ticket: ${esc(t.component)}</span><span class="meta">${esc(t.severity)} · ${esc(ago(t.opened_at))}</span></div>
+      <div class="reasons">${esc(t.action)}</div>
+      ${t.evidence ? `<div class="meta">${esc(t.evidence)}</div>` : ""}
+      ${(t.excluded || []).length ? `<div class="note">Left out of the security checks until fixed: ${esc(t.excluded.join(", "))}</div>` : ""}
+    </div>`).join("");
+    document.getElementById("n-maint").textContent = `${maint.length} active · ${tk.length} tickets`;
     const incs = [...incidents.values()].filter((i) => i.state !== "closed" || nowS - i.ts < 600)
       .sort((x, y) => (x.state === "closed") - (y.state === "closed") || y.ts - x.ts);
     document.getElementById("list-inc").innerHTML = incs.length ? incs.map(incCard).join("")
@@ -422,15 +457,66 @@
       ${row("HDOP", fmt(v.hdop, 1))}${row("Satellites", fmt(v.sats, 0))}
       ${row("Galileo OSNMA", esc(osn))}
       ${row("Serving tower", esc(v.tower ?? "not reported"))}
+      ${row("Sensor signatures", v.signed === true ? "verified" : v.signed === false ? "FAILED (reading changed after signing)" : "off")}
+      ${(v.excluded || []).length ? row("Sensors left out (faulty)", esc(v.excluded.join(", "))) : ""}
       ${row("Last update", v.ts ? ago(v.ts) : "never")}${v.warmup ? row("Note", "warming up after start") : ""}
       ${v.degraded_unverified ? row("Note", "bad signal claimed but not backed by the signal: checks stay on") : ""}
-    </dl>${ch.length ? `<details open><summary>Challenges</summary><pre>${esc(ch.join("\n"))}</pre></details>` : ""}
+    </dl>${auditHtml(selected)}${ch.length ? `<details open><summary>Challenges</summary><pre>${esc(ch.join("\n"))}</pre></details>` : ""}
       ${fx.length ? `<details open><summary>Fleet evidence</summary><pre>${esc(fx.join("\n"))}</pre></details>` : ""}
       ${carAlerts.length ? `<div style="margin-top:8px">${carAlerts.map(alertCard).join("")}</div>` : ""}`;
   }
 
+  const DIAG = { consistent: "everything agrees", gps_spoofing_suspected: "GPS disagrees with the car's own sensors and the cell network",
+    sensor_fault: "a vehicle sensor disagrees with the others", sensor_tampering: "vehicle sensors disagree and signatures failed",
+    multiple_inconsistent: "GPS and sensors both inconsistent", insufficient_data: "not enough handovers yet" };
+  function auditHtml(vid) {
+    const a = (audits.get(vid) || [])[0];
+    if (!a) return "";
+    const rows = (a.totals || []).map((r) => `<tr><td>${esc(String(r.feature || "").replace(/_/g, " "))}</td>
+      <td>${esc(r.expected ?? "")}${r.unit ? " " + esc(r.unit) : ""}</td><td>${esc(r.measured ?? "")}${r.unit ? " " + esc(r.unit) : ""}</td>
+      <td class="band-${esc(r.band)}">${esc(r.band)}</td></tr>`).join("");
+    return `<details open><summary>Trip audit (${esc(a.trigger)}, ${esc(ago(a.ts))}): ${esc(a.verdict)}</summary>
+      <div class="reasons">${esc(DIAG[a.diagnosis] || a.diagnosis)}. ${esc(a.summary)}</div>
+      ${rows ? `<table class="audit"><tr><th>check</th><th>expected</th><th>measured</th><th></th></tr>${rows}</table>` : ""}
+      <div class="meta">On the map: green rings = where other cars hand over, white dots = this car's GPS at its handovers,
+      purple lines = GPS vs three-tower position.${a.hash ? " Audit log hash " + esc(a.hash.slice(0, 12)) + "…" : ""}</div></details>`;
+  }
+  function drawAudit(vid) {
+    if (auditLayer) { map.removeLayer(auditLayer); auditLayer = null; }
+    const a = (audits.get(vid) || [])[0];
+    if (!a) return;
+    const ls = [];
+    for (const sg of a.segments || []) {
+      const h = sg.handover;
+      if (!h || !h.spot) continue;
+      ls.push(L.circle([h.spot.lat, h.spot.lon], { radius: 60, color: COLORS.normal, weight: 2, fill: false })
+        .bindTooltip(tip(`fleet handover spot ${sg.from_cell || ""} → ${sg.to_cell || ""}`)));
+      if (h.gps) ls.push(L.circleMarker([h.gps.lat, h.gps.lon], { radius: 4, color: "#fff", fillColor: "#fff", fillOpacity: 1 })
+        .bindTooltip(tip(`${vid} GPS at this handover (${h.band || ""})`)));
+      if (h.gps) ls.push(L.polyline([[h.spot.lat, h.spot.lon], [h.gps.lat, h.gps.lon]], { color: "#fff", weight: 1, dashArray: "2 4" }));
+    }
+    for (const p of a.tri_points || []) {
+      if (!p.gps || !p.cells) continue;
+      ls.push(L.polyline([[p.gps.lat, p.gps.lon], [p.cells.lat, p.cells.lon]], { color: COLORS.jam, weight: 2, opacity: 0.8 })
+        .bindTooltip(tip("GPS vs position from three tower signal strengths")));
+      ls.push(L.circleMarker([p.cells.lat, p.cells.lon], { radius: 3, color: COLORS.jam, fillOpacity: 1 }));
+    }
+    auditLayer = L.layerGroup(ls).addTo(map);
+  }
+  function drawTruth(vid) {
+    const pts = truth.get(vid) || [];
+    let l = truthLines.get(vid);
+    if (!l) {
+      l = L.polyline([], { color: "#ffffff", weight: 2, dashArray: "5 6", opacity: 0.85 })
+        .bindTooltip(tip(`${vid}: simulator ground truth (the detector never sees this)`), { sticky: true }).addTo(map);
+      truthLines.set(vid, l);
+    }
+    l.setLatLngs(pts.map((p) => [p[0], p[1]]));
+  }
+
   function select(vid, pan = false) {
     selected = vid;
+    drawAudit(vid);
     const v = vehicles.get(vid);
     if (pan && v && v.lat !== null) map.panTo([v.lat, v.lon]);
     renderDetail();
@@ -460,15 +546,25 @@
   }
 
   function setConn(ok, text) {
-    document.getElementById("conn-dot").style.background = ok ? "var(--ok)" : "var(--attack)";
+    document.getElementById("conn-dot").style.background = ok === true ? "var(--ok)" : ok === "warn" ? "var(--fault)" : "var(--attack)";
     document.getElementById("conn-text").textContent = text;
   }
+  const STATUS_TEXT = { live: [true, "Live"], stale: ["warn", "Connected, data stale"], demo: ["warn", "Demo data"],
+    disconnected: [false, "Broker disconnected"], no_data: ["warn", "Connected, no data yet"] };
+  function onStatus(st) {
+    connState = st.state;
+    const [ok, text] = STATUS_TEXT[st.state] || [false, st.state];
+    setConn(ok, text);
+    document.getElementById("banner-stale").style.display = (st.state === "stale" || st.state === "no_data") ? "block" : "none";
+  }
+  const token = new URLSearchParams(location.search).get("token");
+  const tq = token ? `?token=${encodeURIComponent(token)}` : "";
 
   function showConsole(enabled) {
     const panel = document.getElementById("console-panel");
     panel.style.display = enabled ? "block" : "none";
     if (!enabled || document.getElementById("qr").childElementCount) return;
-    const url = `${location.origin}${base}console`;
+    const url = `${location.origin}${base}console`;   // the console has its own PIN; no viewer token in the QR
     document.getElementById("console-link").href = url;
     try {
       const qr = qrcode(0, "M"); qr.addData(url); qr.make();
@@ -478,11 +574,12 @@
 
   function connect() {
     // Relative to the page, so it also works under the Condense ingress path (e.g. https://host/some/path/).
-    const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${base}ws`);
-    ws.onopen = () => setConn(true, "Live");
+    const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${base}ws${tq}`);
+    ws.onopen = () => setConn("warn", "Connected");
     ws.onclose = () => { setConn(false, "Reconnecting…"); setTimeout(connect, 2000); };
     ws.onmessage = (ev) => {
       let msg; try { msg = JSON.parse(ev.data); } catch { return; }
+      if (msg.type === "status") { onStatus(msg.s); return; }
       lastMsg = Date.now();
       if (msg.type === "snapshot") {
         demo = !!msg.demo;
@@ -499,6 +596,10 @@
         Object.entries(msg.evidence || {}).forEach(([vid, l]) => evidence.set(vid, l));
         cleared = msg.cleared || [];
         events = msg.events || [];
+        tickets.clear(); (msg.tickets || []).forEach((t) => tickets.set(t.ticket_id, t));
+        audits.clear(); Object.entries(msg.audits || {}).forEach(([vid, l]) => audits.set(vid, l));
+        truth.clear(); Object.entries(msg.truth || {}).forEach(([vid, l]) => { truth.set(vid, l); drawTruth(vid); });
+        if (msg.status) onStatus(msg.status);
         [...vehicles.keys()].forEach(drawCar);
       } else if (msg.type === "state") onState(msg.v);
       else if (msg.type === "alert") onAlert(msg.a);
@@ -508,13 +609,16 @@
       else if (msg.type === "upgrade") { upgrades.set(msg.u.from_alert_id, msg.u); drawCar(msg.u.vehicle); }
       else if (msg.type === "challenge") { const l = challenges.get(msg.c.vehicle) || []; l.unshift(msg.c); challenges.set(msg.c.vehicle, l.slice(0, 5)); }
       else if (msg.type === "evidence") { const l = evidence.get(msg.x.vehicle) || []; l.unshift(msg.x); evidence.set(msg.x.vehicle, l.slice(0, 5)); }
+      else if (msg.type === "ticket") { if (["resolved", "closed"].includes(msg.t.state)) tickets.delete(msg.t.ticket_id); else tickets.set(msg.t.ticket_id, msg.t); }
+      else if (msg.type === "audit") { const l = audits.get(msg.a.vehicle) || []; l.unshift(msg.a); audits.set(msg.a.vehicle, l.slice(0, 3)); if (selected === msg.a.vehicle) drawAudit(selected); }
+      else if (msg.type === "truth") { const l = truth.get(msg.g.vehicle) || []; l.push([msg.g.lat, msg.g.lon, msg.g.spoofing ? 1 : 0]); truth.set(msg.g.vehicle, l.slice(-900)); drawTruth(msg.g.vehicle); }
       scheduleRender();
     };
   }
 
   setInterval(() => {
     const stale = lastMsg && Date.now() - lastMsg > 15000;
-    document.getElementById("banner-stale").style.display = stale ? "block" : "none";
+    if (stale || connState === "stale") document.getElementById("banner-stale").style.display = "block";
     scheduleRender();          // reset events and incidents age out
   }, 2000);
 

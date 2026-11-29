@@ -1,0 +1,568 @@
+{
+ "mode": "windows",
+ "recordings": [
+  {
+   "file": "vaara_d1_t1_m1a.jsonl",
+   "vehicle": "VAARA_d1t1m1a",
+   "windows": [
+    {
+     "test": "1.10.6",
+     "kind": "jamming",
+     "seconds": 957,
+     "detected": true,
+     "labels": [
+      "suspected_attack"
+     ],
+     "time_to_alert_s": 202.0,
+     "signals": {
+      "gnss_interference": 1,
+      "constellation_split": 1
+     }
+    },
+    {
+     "test": "1.10.6",
+     "kind": "jamming",
+     "seconds": 982,
+     "detected": true,
+     "labels": [
+      "suspected_attack"
+     ],
+     "time_to_alert_s": 571.0,
+     "signals": {
+      "gnss_interference": 2,
+      "constellation_split": 1
+     }
+    }
+   ],
+   "false_alarms": [
+    {
+     "label": "sensor_fault",
+     "at_utc_s": 1725954240,
+     "dur_s": 15,
+     "signals": {
+      "gps_dropout": 2
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "at_utc_s": 1725954344,
+     "dur_s": 0,
+     "signals": {
+      "gps_dropout": 1
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "at_utc_s": 1725954464,
+     "dur_s": 0,
+     "signals": {
+      "gps_dropout": 1
+     }
+    }
+   ],
+   "clean_hours": 0.77,
+   "invalid": 0,
+   "errors": 0
+  },
+  {
+   "file": "vaara_d1_t1_m2.jsonl",
+   "vehicle": "VAARA_d1t1m2",
+   "windows": [
+    {
+     "test": "1.10.3",
+     "kind": "jamming",
+     "seconds": 154,
+     "detected": false,
+     "labels": [],
+     "time_to_alert_s": null,
+     "signals": {}
+    }
+   ],
+   "false_alarms": [
+    {
+     "label": "sensor_fault",
+     "at_utc_s": 1725966124,
+     "dur_s": 65,
+     "signals": {
+      "gps_dropout": 5
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "at_utc_s": 1725966222,
+     "dur_s": 34,
+     "signals": {
+      "gps_dropout": 3
+     }
+    }
+   ],
+   "clean_hours": 1.87,
+   "invalid": 0,
+   "errors": 0
+  },
+  {
+   "file": "vaara_d1_t2_m1.jsonl",
+   "vehicle": "VAARA_d1t2m1",
+   "windows": [
+    {
+     "test": "1.10.3",
+     "kind": "jamming",
+     "seconds": 346,
+     "detected": true,
+     "labels": [
+      "suspected_attack"
+     ],
+     "time_to_alert_s": 109.4,
+     "signals": {
+      "gnss_interference": 2,
+      "constellation_split": 1
+     }
+    },
+    {
+     "test": "1.10.4",
+     "kind": "jamming",
+     "seconds": 854,
+     "detected": true,
+     "labels": [
+      "suspected_attack"
+     ],
+     "time_to_alert_s": 32.0,
+     "signals": {
+      "gnss_interference": 1,
+      "constellation_split": 2
+     }
+    }
+   ],
+   "false_alarms": [],
+   "clean_hours": 0.05,
+   "invalid": 0,
+   "errors": 0
+  },
+  {
+   "file": "vaara_d2_m1.jsonl",
+   "vehicle": "VAARA_d2m1",
+   "windows": [
+    {
+     "test": "2.6.1",
+     "kind": "spoofing",
+     "seconds": 654,
+     "detected": true,
+     "labels": [
+      "suspected_attack"
+     ],
+     "time_to_alert_s": 12.0,
+     "signals": {
+      "gnss_interference": 1
+     }
+    },
+    {
+     "test": "2.6.2",
+     "kind": "spoofing",
+     "seconds": 1338,
+     "detected": true,
+     "labels": [
+      "suspected_attack"
+     ],
+     "time_to_alert_s": 0.0,
+     "signals": {
+      "gnss_interference": 1,
+      "constellation_split": 1
+     }
+    },
+    {
+     "test": "2.6.3",
+     "kind": "spoofing",
+     "seconds": 1002,
+     "detected": true,
+     "labels": [
+      "suspected_attack"
+     ],
+     "time_to_alert_s": 5.0,
+     "signals": {
+      "gnss_interference": 1,
+      "constellation_split": 1
+     }
+    },
+    {
+     "test": "2.6.1",
+     "kind": "spoofing",
+     "seconds": 1260,
+     "detected": true,
+     "labels": [
+      "suspected_attack"
+     ],
+     "time_to_alert_s": 67.0,
+     "signals": {
+      "gnss_interference": 1,
+      "constellation_split": 1
+     }
+    }
+   ],
+   "false_alarms": [
+    {
+     "label": "sensor_fault",
+     "at_utc_s": 1726040682,
+     "dur_s": 16,
+     "signals": {
+      "gps_dropout": 2
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "at_utc_s": 1726041650,
+     "dur_s": 0,
+     "signals": {
+      "gps_dropout": 1
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "at_utc_s": 1726041940,
+     "dur_s": 15,
+     "signals": {
+      "gps_dropout": 2
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "at_utc_s": 1726043202,
+     "dur_s": 15,
+     "signals": {
+      "gps_dropout": 2
+     }
+    },
+    {
+     "label": "suspected_attack",
+     "at_utc_s": 1726051955,
+     "dur_s": 16,
+     "signals": {
+      "gnss_interference": 2
+     }
+    },
+    {
+     "label": "suspected_attack",
+     "at_utc_s": 1726052320,
+     "dur_s": 31,
+     "signals": {
+      "gnss_interference": 3
+     }
+    }
+   ],
+   "clean_hours": 2.02,
+   "invalid": 0,
+   "errors": 0
+  },
+  {
+   "file": "vaara_d2_m2.jsonl",
+   "vehicle": "VAARA_d2m2",
+   "windows": [
+    {
+     "test": "2.6.1",
+     "kind": "spoofing",
+     "seconds": 654,
+     "detected": false,
+     "labels": [],
+     "time_to_alert_s": null,
+     "signals": {}
+    },
+    {
+     "test": "2.6.2",
+     "kind": "spoofing",
+     "seconds": 1338,
+     "detected": true,
+     "labels": [
+      "sensor_fault",
+      "suspected_attack"
+     ],
+     "time_to_alert_s": 61.1,
+     "signals": {
+      "gnss_anomaly": 2,
+      "gps_dropout": 1
+     }
+    },
+    {
+     "test": "2.6.3",
+     "kind": "spoofing",
+     "seconds": 1002,
+     "detected": true,
+     "labels": [
+      "sensor_fault"
+     ],
+     "time_to_alert_s": 0.0,
+     "signals": {
+      "gps_dropout": 2
+     }
+    },
+    {
+     "test": "2.6.1",
+     "kind": "spoofing",
+     "seconds": 1260,
+     "detected": true,
+     "labels": [
+      "sensor_fault"
+     ],
+     "time_to_alert_s": 36.5,
+     "signals": {
+      "gps_dropout": 1
+     }
+    }
+   ],
+   "false_alarms": [
+    {
+     "label": "suspected_attack",
+     "at_utc_s": 1726045046,
+     "dur_s": 83,
+     "signals": {
+      "gnss_anomaly": 6
+     }
+    }
+   ],
+   "clean_hours": 2.04,
+   "invalid": 0,
+   "errors": 0
+  },
+  {
+   "file": "vaara_d3_m1.jsonl",
+   "vehicle": "VAARA_d3m1",
+   "windows": [
+    {
+     "test": "2.4.12",
+     "kind": "spoofing",
+     "seconds": 905,
+     "detected": false,
+     "labels": [],
+     "time_to_alert_s": null,
+     "signals": {}
+    },
+    {
+     "test": "2.4.13",
+     "kind": "spoofing",
+     "seconds": 913,
+     "detected": true,
+     "labels": [
+      "sensor_fault"
+     ],
+     "time_to_alert_s": 34.5,
+     "signals": {
+      "gps_dropout": 2
+     }
+    }
+   ],
+   "false_alarms": [
+    {
+     "label": "sensor_fault",
+     "at_utc_s": 1726125824,
+     "dur_s": 16,
+     "signals": {
+      "gps_dropout": 2
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "at_utc_s": 1726125994,
+     "dur_s": 341,
+     "signals": {
+      "gps_dropout": 23
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "at_utc_s": 1726127468,
+     "dur_s": 15,
+     "signals": {
+      "gps_dropout": 2
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "at_utc_s": 1726137098,
+     "dur_s": 31,
+     "signals": {
+      "gps_dropout": 3
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "at_utc_s": 1726137302,
+     "dur_s": 15,
+     "signals": {
+      "gps_dropout": 2
+     }
+    },
+    {
+     "label": "data_quality",
+     "at_utc_s": 1726137304,
+     "dur_s": 0,
+     "signals": {
+      "gps_speed_invalid": 1
+     }
+    }
+   ],
+   "clean_hours": 3.2,
+   "invalid": 2,
+   "errors": 0
+  },
+  {
+   "file": "vaara_d3_m2.jsonl",
+   "vehicle": "VAARA_d3m2",
+   "windows": [
+    {
+     "test": "2.4.12",
+     "kind": "spoofing",
+     "seconds": 905,
+     "detected": true,
+     "labels": [
+      "sensor_fault",
+      "suspected_attack"
+     ],
+     "time_to_alert_s": 25.0,
+     "signals": {
+      "gnss_anomaly": 2,
+      "constellation_split": 3,
+      "gps_dropout": 2
+     }
+    },
+    {
+     "test": "2.4.13",
+     "kind": "spoofing",
+     "seconds": 913,
+     "detected": true,
+     "labels": [
+      "sensor_fault"
+     ],
+     "time_to_alert_s": 684.6,
+     "signals": {
+      "gps_dropout": 2
+     }
+    }
+   ],
+   "false_alarms": [
+    {
+     "label": "sensor_fault",
+     "at_utc_s": 1726125782,
+     "dur_s": 563,
+     "signals": {
+      "gps_dropout": 37
+     }
+    },
+    {
+     "label": "suspected_attack",
+     "at_utc_s": 1726128044,
+     "dur_s": 15,
+     "signals": {
+      "gnss_anomaly": 2
+     }
+    },
+    {
+     "label": "suspected_attack",
+     "at_utc_s": 1726128119,
+     "dur_s": 15,
+     "signals": {
+      "gnss_anomaly": 2
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "at_utc_s": 1726128152,
+     "dur_s": 614,
+     "signals": {
+      "gps_dropout": 40
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "at_utc_s": 1726133778,
+     "dur_s": 897,
+     "signals": {
+      "gps_dropout": 59
+     }
+    },
+    {
+     "label": "suspected_attack",
+     "at_utc_s": 1726135554,
+     "dur_s": 82,
+     "signals": {
+      "gnss_anomaly": 6
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "at_utc_s": 1726135652,
+     "dur_s": 1247,
+     "signals": {
+      "gps_dropout": 81
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "at_utc_s": 1726137568,
+     "dur_s": 0,
+     "signals": {
+      "gps_dropout": 1
+     }
+    },
+    {
+     "label": "suspected_attack",
+     "at_utc_s": 1726137588,
+     "dur_s": 456,
+     "signals": {
+      "constellation_split": 30
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "at_utc_s": 1726138070,
+     "dur_s": 0,
+     "signals": {
+      "gps_dropout": 1
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "at_utc_s": 1726138204,
+     "dur_s": 0,
+     "signals": {
+      "gps_dropout": 1
+     }
+    },
+    {
+     "label": "sensor_fault",
+     "at_utc_s": 1726138276,
+     "dur_s": 0,
+     "signals": {
+      "gps_dropout": 1
+     }
+    }
+   ],
+   "clean_hours": 3.25,
+   "invalid": 0,
+   "errors": 0
+  }
+ ],
+ "totals": {
+  "jamming_windows": 5,
+  "jamming_detected": 4,
+  "jamming_attack_label": 4,
+  "false_alarm_episodes": 30,
+  "spoofing_windows": 12,
+  "spoofing_detected": 10,
+  "spoofing_attack_label": 6
+ },
+ "clean_hours": 13.19,
+ "outside_window_signals": {
+  "gps_dropout": 22,
+  "gnss_interference": 2,
+  "gnss_anomaly": 4,
+  "gps_speed_invalid": 1,
+  "constellation_split": 1
+ },
+ "files": [
+  "vaara_d1_t1_m1a.jsonl",
+  "vaara_d1_t1_m2.jsonl",
+  "vaara_d1_t2_m1.jsonl",
+  "vaara_d2_m1.jsonl",
+  "vaara_d2_m2.jsonl",
+  "vaara_d3_m1.jsonl",
+  "vaara_d3_m2.jsonl"
+ ]
+}

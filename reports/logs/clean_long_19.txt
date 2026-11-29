@@ -1,0 +1,7 @@
+seed 19: 90 min x 24 cars = 36 vehicle-hours, signing+challenges+audits ON
+  alert episodes (car, label, signals): [('V16', 'sensor_fault', ('audit_gps_inconsistent', 'dr_residual')), ('V16', 'sensor_fault', ('dr_residual',))]
+  attack-label cars: none
+  maintenance tickets: none
+  challenges: {('spot_check', 'passed'): 194, ('audit_confirm', 'passed'): 41, ('spot_check', 'disagrees'): 7, ('audit_confirm', 'disagrees'): 2, ('failure_confirm', 'passed'): 2, ('spot_check', 'inconclusive'): 2, ('audit_confirm', 'inconclusive'): 1}
+  audits: {('consistent', 'consistent'): 350, ('insufficient_data', 'insufficient_data'): 3, ('evidence', 'consistent'): 5, ('evidence', 'gps_spoofing_suspected'): 40, ('inconsistent', 'gps_spoofing_suspected'): 5}
+  detector errors: 0

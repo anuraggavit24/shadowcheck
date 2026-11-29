@@ -26,12 +26,13 @@ except ImportError:
 
 from correlator import Correlator                       # noqa: E402
 from detector import load_towers                        # noqa: E402
+from world import find_world_dir                        # noqa: E402
 from transport import make_transport                    # noqa: E402
 
 
 async def run(stop=None):
     det_dir = os.path.join(HERE, "..", "detector")
-    world = os.getenv("WORLD_DIR", os.path.join(det_dir, "world"))
+    world = find_world_dir(HERE)
     towers_path = os.getenv("TOWERS_CSV") or (os.path.join(world, "towers.csv")
                                               if os.path.exists(os.path.join(world, "towers.csv"))
                                               else os.path.join(det_dir, "towers.csv"))

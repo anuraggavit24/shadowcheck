@@ -25,6 +25,8 @@
   .hint { color: var(--muted); font-size: 12.5px; margin-top: 8px; }
   #result { min-height: 24px; font-size: 14px; } .ok { color: var(--ok); } .err { color: var(--attack); }
   a { color: var(--accent); }
+  input[type=range] { padding: 0; }
+  #tripmap { width: 100%; height: 180px; background: #0b0e12; border: 1px solid var(--line); border-radius: 10px; margin-top: 8px; }
 </style>
 </head>
 <body>
@@ -65,13 +67,62 @@
   </section>
 
   <section>
+    <h2>Plan a trip (car V25)</h2>
+    <label for="route">Route</label><select id="route"></select>
+    <div class="row" style="margin-top:8px">
+      <div><label for="t-start">Start <b id="v-start">10</b>%</label><input id="t-start" type="range" min="0" max="100" value="10"></div>
+      <div><label for="t-end">End <b id="v-end">80</b>%</label><input id="t-end" type="range" min="0" max="100" value="80"></div>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <div><label for="t-spoof">Spoof at <b id="v-spoof">45</b>%</label><input id="t-spoof" type="range" min="0" max="100" value="45"></div>
+      <div><label for="t-kind">Attack</label><select id="t-kind">
+        <option value="stealth_lateral">stealth: push sideways</option><option value="stealth_drift">stealth: along road</option>
+        <option value="drift">drift</option><option value="jump">jump</option><option value="freeze">freeze</option>
+        <option value="hop_reset">periodic hops</option><option value="none">no attack (control run)</option></select></div>
+    </div>
+    <svg id="tripmap" viewBox="0 0 300 180" preserveAspectRatio="xMidYMid meet"></svg>
+    <div class="grid" style="margin-top:8px"><button class="a wide" id="trip-go">Start the trip</button></div>
+    <div class="hint">V25 drives the route between start and end; the attack begins when it passes the spoof point. The dashboard draws the simulator's true track as a dashed white line (the detector never sees it).</div>
+  </section>
+
+  <section>
+    <h2>Attack the car's own sensors</h2>
+    <label for="sk">Forged at the source (signatures stay valid: only physics can catch it)</label>
+    <select id="sk">
+      <option value="wheel_up">wheel speed +25%</option><option value="wheel_frozen">wheel speed frozen</option>
+      <option value="odo_rollback">odometer rolled back 5 km</option><option value="odo_up">odometer runs 1.5x</option>
+      <option value="fuel_slow">fuel level slowly rising</option><option value="fuel_down">fuel -8 L</option>
+      <option value="tyre_down">one tyre -7 psi</option><option value="tyre_slow">fake slow leak</option>
+      <option value="imu_yaw_fake">fake gyro turns</option><option value="imu_accel_fake">fake acceleration</option>
+      <option value="rpm_zero_moving">engine 0 rpm while driving</option><option value="cell_forge">forged serving cell</option>
+      <option value="rssi_forge">cell signal +15 dB</option><option value="gps_replay">replay old GPS</option>
+      <option value="gps_alt_fake">GPS altitude +250 m</option><option value="gps_hdop_mask">drift hidden as "urban canyon"</option>
+      <option value="coordinated">GPS + wheels + odometer + gyro all faked together</option>
+      <option value="coordinated_full">everything faked incl. cells (owned telematics unit)</option>
+    </select>
+    <div class="grid" style="margin-top:8px">
+      <button class="a" data-cmd="sattack {car} {sk}">Forge this sensor</button>
+      <button class="a" data-cmd="tamper {car} fuel">Change fuel AFTER signing</button>
+      <button class="c wide" data-cmd="audit {car}">Audit this car's last trip now</button>
+    </div>
+    <div class="hint">"After signing" breaks the sensor's signature and is caught at once. Forged-at-source attacks are caught by physics (or flagged as a broken sensor). The last option shows the limit: if the telematics unit itself is owned, only outside evidence (other cars, challenges at other times) can help.</div>
+  </section>
+
+  <section>
     <h2>Break a sensor (not an attack)</h2>
     <div class="grid">
       <button class="f" data-cmd="fault {car} gps_dropout">GPS antenna dies</button>
       <button class="f" data-cmd="fault {car} frozen_gps">GPS receiver freezes</button>
       <button class="f" data-cmd="fault {car} tyre_leak">Tyre leak</button>
       <button class="f" data-cmd="fault {car} fuel_leak">Fuel leak / theft</button>
+      <button class="f" data-cmd="fault {car} wheel_sensor_dead">Wheel sensor dies</button>
+      <button class="f" data-cmd="fault {car} odometer_stuck">Odometer stuck</button>
+      <button class="f" data-cmd="fault {car} gyro_bias">Gyro drifts</button>
+      <button class="f" data-cmd="fault {car} tyre_sensor_stuck">Tyre sensor stuck</button>
+      <button class="f" data-cmd="fault {car} fuel_sensor_stuck">Fuel sender stuck</button>
+      <button class="f" data-cmd="fault {car} rpm_stuck">RPM sensor stuck</button>
     </div>
+    <div class="hint">Broken sensors get a repair ticket and are left out of the security checks, so a broken part can't raise a fake attack.</div>
   </section>
 
   <section>
@@ -83,7 +134,7 @@
 </main>
 <script>
 (() => {
-  const cars = Array.from({ length: 24 }, (_, i) => `V${String(i + 1).padStart(2, "0")}`);
+  const cars = Array.from({ length: 25 }, (_, i) => `V${String(i + 1).padStart(2, "0")}`);
   for (const id of ["car", "car2"]) {
     const sel = document.getElementById(id);
     cars.forEach((c) => { const o = document.createElement("option"); o.value = c; o.textContent = c; sel.appendChild(o); });
@@ -95,10 +146,7 @@
   const result = document.getElementById("result");
   const say = (text, ok) => { result.textContent = text; result.className = ok ? "ok" : "err"; };
 
-  document.querySelectorAll("button[data-cmd]").forEach((b) => b.addEventListener("click", async () => {
-    const car = document.getElementById("car").value, car2 = document.getElementById("car2").value;
-    if (b.dataset.cmd.includes("{car2}") && car === car2) { say("Pick two different cars for 'freeze both'.", false); return; }
-    const command = b.dataset.cmd.replace("{car}", car).replace("{car2}", car2);
+  async function send(command) {
     if (!pin.value) { say("Enter the PIN first.", false); pin.focus(); return; }
     try { sessionStorage.setItem("sc_pin", pin.value); } catch (e) { /* storage unavailable */ }
     document.querySelectorAll("button").forEach((x) => { x.disabled = true; });
@@ -107,14 +155,60 @@
       const r = await fetch("api/command", { method: "POST", headers: { "content-type": "application/json" },
         body: JSON.stringify({ pin: pin.value, command }) });
       const data = await r.json().catch(() => ({}));
-      if (r.ok && data.ok) say(data.status === "sent" ? `Sent: ${data.command}. Watch the dashboard.` : `${data.command}: ${data.status}`, data.status === "sent");
+      // only "published" means the simulator will actually get it
+      if (data.published) say(`Delivered: ${data.command}. Watch the dashboard.`, true);
+      else if (data.accepted) say(`Accepted but NOT delivered (${data.command}): ${data.status || data.error}`, false);
       else say(data.error || `Error ${r.status}`, false);
     } catch (e) {
       say("Could not reach the server.", false);
     } finally {
       document.querySelectorAll("button").forEach((x) => { x.disabled = false; });
     }
+  }
+  document.querySelectorAll("button[data-cmd]").forEach((b) => b.addEventListener("click", () => {
+    const car = document.getElementById("car").value, car2 = document.getElementById("car2").value;
+    if (b.dataset.cmd.includes("{car2}") && car === car2) { say("Pick two different cars for 'freeze both'.", false); return; }
+    send(b.dataset.cmd.replace("{car}", car).replace("{car2}", car2).replace("{sk}", document.getElementById("sk").value));
   }));
+
+  // trip planner: route list + a tiny SVG preview (start green, end white, spoof red)
+  let routes = [];
+  const $ = (id) => document.getElementById(id);
+  function drawTrip() {
+    ["start", "end", "spoof"].forEach((k) => { $("v-" + k).textContent = $("t-" + k).value; });
+    const svg = $("tripmap"), r = routes.find((x) => x.id === $("route").value);
+    while (svg.firstChild) svg.removeChild(svg.firstChild);
+    if (!r) return;
+    const la = r.points.map((p) => p[0]), lo = r.points.map((p) => p[1]);
+    const [a0, a1, o0, o1] = [Math.min(...la), Math.max(...la), Math.min(...lo), Math.max(...lo)];
+    const sc = Math.min(280 / Math.max(o1 - o0, 1e-6), 160 / Math.max(a1 - a0, 1e-6));
+    const xy = (p) => [10 + (p[1] - o0) * sc, 170 - (p[0] - a0) * sc];
+    const ns = "http://www.w3.org/2000/svg";
+    const pl = document.createElementNS(ns, "polyline");
+    pl.setAttribute("points", r.points.map((p) => xy(p).join(",")).join(" "));
+    pl.setAttribute("fill", "none"); pl.setAttribute("stroke", "#9aa4b2"); pl.setAttribute("stroke-width", "2");
+    svg.appendChild(pl);
+    const at = (pct) => r.points[Math.min(r.points.length - 1, Math.round((r.points.length - 1) * pct / 100))];
+    [["t-start", "#3fb950"], ["t-end", "#ffffff"], ["t-spoof", "#f85149"]].forEach(([id, col]) => {
+      if (id === "t-spoof" && $("t-kind").value === "none") return;
+      const [x, y] = xy(at(+$(id).value));
+      const c = document.createElementNS(ns, "circle");
+      c.setAttribute("cx", x); c.setAttribute("cy", y); c.setAttribute("r", 5); c.setAttribute("fill", col);
+      svg.appendChild(c);
+    });
+  }
+  ["route", "t-start", "t-end", "t-spoof", "t-kind"].forEach((id) => $(id).addEventListener("input", drawTrip));
+  fetch("api/routes").then((r) => r.json()).then((d) => {
+    routes = d.routes || [];
+    routes.forEach((r) => { const o = document.createElement("option"); o.value = r.id; o.textContent = `${r.id}: ${r.name}`; $("route").appendChild(o); });
+    drawTrip();
+  }).catch(() => { $("route").innerHTML = "<option>routes unavailable</option>"; });
+  $("trip-go").addEventListener("click", () => {
+    const s0 = +$("t-start").value, e0 = +$("t-end").value, sp = +$("t-spoof").value, k = $("t-kind").value;
+    if (Math.abs(e0 - s0) < 5) { say("Start and end must be at least 5% apart.", false); return; }
+    if (k !== "none" && (sp < Math.min(s0, e0) || sp > Math.max(s0, e0))) { say("The spoof point must lie between start and end.", false); return; }
+    send(`trip ${$("route").value} ${s0} ${e0} ${sp} ${k}`);
+  });
 })();
 </script>
 </body>

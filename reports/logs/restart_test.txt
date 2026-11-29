@@ -1,0 +1,6 @@
+seed 3 clean restart:  resets=24  false alerts after restart=0 []
+seed 3 attack->restart: caught before=[('V07', 'suspected_attack')] after=[] suspicious_resets=['V07']
+seed 5 clean restart:  resets=24  false alerts after restart=0 []
+seed 5 attack->restart: caught before=[('V07', 'suspected_attack')] after=[] suspicious_resets=['V07']
+seed 7 clean restart:  resets=24  false alerts after restart=0 []
+seed 7 attack->restart: caught before=[('V07', 'suspected_attack')] after=[] suspicious_resets=['V07']

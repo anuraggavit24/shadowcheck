@@ -1,0 +1,8 @@
+  cars     msgs    msg/s x realtime   p50 ms   p95 ms   p99 ms   max ms   cpu s  peak RSS MB  errors
+    24     2880     3338      139.1    0.291    0.425    0.532     5.15    0.85         56.0       0
+   100    12000     3198       32.0    0.307    0.438    0.524     2.39    3.74        108.4       0
+   500    60000     3023        6.0    0.322    0.468     0.58     8.58   19.77        401.8       0
+  1000   120000     3188        3.2    0.308    0.423    0.489    11.54   37.51        766.4       0
+
+'x realtime' = how many times faster than the fleet produces data (1 msg/s/car) on ONE core.
+Peak RSS is the whole benchmark process (includes the simulator and the generated stream).

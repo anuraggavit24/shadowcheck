@@ -1,0 +1,4 @@
+baseline                         48 vehicle-h  alert episodes: none
+new/worn tyres (+-3% odometer)   48 vehicle-h  alert episodes: none
+urban multipath                  48 vehicle-h  alert episodes: {'sensor_fault': 1}  signals: {'dr_residual': 1}
+tyres + multipath                48 vehicle-h  alert episodes: {'sensor_fault': 2}  signals: {'dr_residual': 2}

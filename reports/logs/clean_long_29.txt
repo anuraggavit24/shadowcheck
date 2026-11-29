@@ -1,0 +1,7 @@
+seed 29: 90 min x 24 cars = 36 vehicle-hours, signing+challenges+audits ON
+  alert episodes (car, label, signals): none
+  attack-label cars: none
+  maintenance tickets: none
+  challenges: {('spot_check', 'passed'): 163, ('audit_confirm', 'passed'): 30, ('spot_check', 'disagrees'): 8, ('audit_confirm', 'disagrees'): 1, ('failure_confirm', 'passed'): 1, ('spot_check', 'inconclusive'): 1}
+  audits: {('insufficient_data', 'insufficient_data'): 4, ('consistent', 'consistent'): 324, ('evidence', 'gps_spoofing_suspected'): 31, ('evidence', 'consistent'): 2, ('inconsistent', 'consistent'): 1}
+  detector errors: 0

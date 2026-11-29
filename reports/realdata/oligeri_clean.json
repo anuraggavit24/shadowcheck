@@ -1,0 +1,116 @@
+{
+ "mode": "clean",
+ "vehicle_hours": 5.484,
+ "false_alarm_episodes": {},
+ "per_vehicle_hour": 0.0,
+ "signals": {},
+ "vehicles": [
+  {
+   "file": "oligeri.jsonl",
+   "vehicle": "OLIG_ceid_hbku",
+   "hours": 0.535,
+   "episodes": [],
+   "detector_errors": 0,
+   "invalid": 0
+  },
+  {
+   "file": "oligeri.jsonl",
+   "vehicle": "OLIG_duhail_8",
+   "hours": 0.491,
+   "episodes": [],
+   "detector_errors": 0,
+   "invalid": 0
+  },
+  {
+   "file": "oligeri.jsonl",
+   "vehicle": "OLIG_hbkuhome",
+   "hours": 0.292,
+   "episodes": [],
+   "detector_errors": 0,
+   "invalid": 0
+  },
+  {
+   "file": "oligeri.jsonl",
+   "vehicle": "OLIG_home_ceid",
+   "hours": 0.474,
+   "episodes": [],
+   "detector_errors": 0,
+   "invalid": 0
+  },
+  {
+   "file": "oligeri.jsonl",
+   "vehicle": "OLIG_home_duhail",
+   "hours": 0.371,
+   "episodes": [],
+   "detector_errors": 0,
+   "invalid": 0
+  },
+  {
+   "file": "oligeri.jsonl",
+   "vehicle": "OLIG_trace1",
+   "hours": 0.467,
+   "episodes": [],
+   "detector_errors": 0,
+   "invalid": 0
+  },
+  {
+   "file": "oligeri.jsonl",
+   "vehicle": "OLIG_trace2",
+   "hours": 0.638,
+   "episodes": [],
+   "detector_errors": 0,
+   "invalid": 0
+  },
+  {
+   "file": "oligeri.jsonl",
+   "vehicle": "OLIG_trace3",
+   "hours": 0.098,
+   "episodes": [],
+   "detector_errors": 0,
+   "invalid": 0
+  },
+  {
+   "file": "oligeri.jsonl",
+   "vehicle": "OLIG_trace4",
+   "hours": 0.52,
+   "episodes": [],
+   "detector_errors": 0,
+   "invalid": 0
+  },
+  {
+   "file": "oligeri.jsonl",
+   "vehicle": "OLIG_trace5",
+   "hours": 0.563,
+   "episodes": [],
+   "detector_errors": 0,
+   "invalid": 0
+  },
+  {
+   "file": "oligeri.jsonl",
+   "vehicle": "OLIG_trace6",
+   "hours": 0.313,
+   "episodes": [],
+   "detector_errors": 0,
+   "invalid": 0
+  },
+  {
+   "file": "oligeri.jsonl",
+   "vehicle": "OLIG_trace7",
+   "hours": 0.276,
+   "episodes": [],
+   "detector_errors": 0,
+   "invalid": 0
+  },
+  {
+   "file": "oligeri.jsonl",
+   "vehicle": "OLIG_trace8",
+   "hours": 0.444,
+   "episodes": [],
+   "detector_errors": 0,
+   "invalid": 0
+  }
+ ],
+ "files": [
+  "oligeri.jsonl"
+ ]
+}

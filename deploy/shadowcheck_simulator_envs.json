@@ -82,5 +82,12 @@
     "mandatory": true,
     "default_value": "0",
     "about_variable": "Random events per car per second. 0 = only console attacks (use for the video); 0.0005 = something happens every ~80 s for judges browsing on their own"
+  },
+  {
+    "env_name": "SENSOR_KEY_SECRET",
+    "variable_type": "Password",
+    "mandatory": false,
+    "default_value": "",
+    "about_variable": "Shared secret for signed sensor readings (same value in simulator and detector). Enter in Condense only. Empty = unsigned fleet"
   }
 ]

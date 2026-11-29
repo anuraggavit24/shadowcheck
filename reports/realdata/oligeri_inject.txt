@@ -1,0 +1,9 @@
+
+INJECTED attacks on real tracks (26 trials each, attack up to 300.0 s, drift 1.0 m/s)
+  jump     detected 0/26  (attack label 0, the rest sensor_fault)  median time-to-alert - s   signals: 
+  drift    detected 0/26  (attack label 0, the rest sensor_fault)  median time-to-alert - s   signals: 
+  freeze   detected 2/26  (attack label 0, the rest sensor_fault)  median time-to-alert 297.2 s   signals: network_position_mismatch
+  bigjump  detected 15/26  (attack label 0, the rest sensor_fault)  median time-to-alert 14.2 s   signals: network_position_mismatch
+  false alarms BEFORE the attack started (clean part of the same runs): none
+
+report -> reports/realdata/oligeri_inject.json

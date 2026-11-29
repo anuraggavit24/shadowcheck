@@ -99,3 +99,18 @@ class RoadIndex:
                     if d < best:
                         best = d
         return best
+
+
+def find_world_dir(here):
+    """Where the world files are. WORLD_DIR wins; then <component>/world if it holds towers.csv (local
+    runs after fetch_world); then the repo/image copy at ../../data/world. Docker used to fall through to
+    an empty world/ folder plus a stale towers.csv, so the detector ran without roads or terrain and with
+    different tower positions from the simulator."""
+    env = os.getenv("WORLD_DIR")
+    if env:
+        return env
+    for cand in (os.path.join(here, "world"), os.path.join(here, "..", "..", "data", "world"),
+                 os.path.join(here, "..", "detector", "world")):
+        if os.path.exists(os.path.join(cand, "towers.csv")):
+            return os.path.normpath(cand)
+    return os.path.join(here, "world")

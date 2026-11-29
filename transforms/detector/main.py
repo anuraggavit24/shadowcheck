@@ -24,19 +24,22 @@ except ImportError:
 
 import random
 
+from audit import TripAuditor
 from challenge import ChallengeManager
 from detector import Detector, load_towers
+from sensors import SensorAuth
 from transport import make_transport
-from world import Dem, RoadIndex
+from world import Dem, RoadIndex, find_world_dir
 
 
 DEST = {"challenge": "challenge", "trusted_location": "trusted", "quarantine": "quarantine"}
+MAX_MSG_BYTES = int(os.getenv("MAX_MSG_BYTES", "65536"))
 
 
 async def run(stop=None):
     """stop: optional asyncio.Event to end the loop (tests); otherwise SIGINT/SIGTERM do."""
     here = os.path.dirname(os.path.abspath(__file__))
-    world = os.getenv("WORLD_DIR", os.path.join(here, "world"))
+    world = find_world_dir(here)
     towers_path = os.getenv("TOWERS_CSV") or (os.path.join(world, "towers.csv")
                                               if os.path.exists(os.path.join(world, "towers.csv"))
                                               else os.path.join(here, "towers.csv"))
@@ -54,10 +57,29 @@ async def run(stop=None):
         challenges = ChallengeManager(
             towers, budget_per_min=float(os.getenv("CHALLENGE_BUDGET_PER_MIN", "6")),
             spot_every_s=float(os.getenv("SPOT_CHECK_EVERY_S", "600")), rng=random.Random(), log=log)
+    # signed sensors: the shared fleet secret (Condense Password ENV). Unset = unsigned fleet (checks off).
+    auth = SensorAuth(os.getenv("SENSOR_KEY_SECRET") or None)
+    auditor = None
+    if os.getenv("AUDITS", "on").lower() not in ("off", "false", "0"):
+        auditor = TripAuditor(towers, random_every_s=float(os.getenv("AUDIT_RANDOM_EVERY_S", "900")),
+                              rng=random.Random(), log=log)
+        hmap = os.path.join(world, "handover_map.json")
+        if os.path.exists(hmap):
+            try:
+                with open(hmap) as f:
+                    auditor.load(json.load(f))
+                print(f"[detector] handover map: {len(auditor.spots)} tower pairs from {hmap}", flush=True)
+            except (OSError, ValueError, KeyError) as e:
+                print(f"[detector] handover map unreadable ({e}); learning from live traffic only", flush=True)
+    print(f"[detector] sensor signatures: {'verified' if auth.enabled else 'off (SENSOR_KEY_SECRET unset)'}; "
+          f"trip audits: {'on' if auditor else 'off'}", flush=True)
     det = Detector(towers, log=log, roads=roads, dem=dem, structures=structures,
                    emit_trusted=bool(os.getenv("TRUSTED_TOPIC") or os.getenv("TRUSTED_SUBJECT")),
                    emit_quarantine=bool(os.getenv("QUARANTINE_TOPIC") or os.getenv("QUARANTINE_SUBJECT")),
-                   challenges=challenges)
+                   challenges=challenges, auth=auth if auth.enabled else None, auditor=auditor,
+                   absent=os.getenv("ABSENT_SENSORS", ""))
+    if det.absent:
+        print(f"[detector] fleet sensor profile: absent = {sorted(det.absent)}", flush=True)
     correlator = None
     if os.getenv("RUN_CORRELATOR", "false").lower() in ("1", "true", "yes", "on"):
         sys.path.insert(0, os.path.join(here, "..", "correlator"))
@@ -79,12 +101,16 @@ async def run(stop=None):
 
     last_stats = time.time()
     bad_json = 0
+    oversized = 0
     exit_code = 0
     while not stop.is_set():
         batch = await transport.fetch()
         errors_before = transport.delivery_errors
         for inc in batch:
             now = time.time()
+            if len(inc.data) > MAX_MSG_BYTES:          # a telemetry message is ~1 KB; refuse giant payloads
+                oversized += 1
+                continue
             try:
                 msg = json.loads(inc.data)
             except Exception:                          # noqa: BLE001 - bad bytes, bad JSON, too deep
@@ -109,6 +135,12 @@ async def run(stop=None):
                 if ev.get("type") == "incident":
                     print(f"[incident] {ev['incident_id'][:8]} {ev['kind']} {ev['state']} "
                           f"vehicles={ev['vehicles']}", flush=True)
+                if ev.get("type") == "trip_audit" and ev.get("verdict") != "consistent":
+                    print(f"[audit] {ev['vehicle_id']} {ev['verdict']} {ev['diagnosis']}: {ev['summary']}",
+                          flush=True)
+                if ev.get("type") == "maintenance_ticket":
+                    print(f"[ticket] {ev['vehicle_id']} {ev.get('state')} {ev.get('component')}: "
+                          f"{ev.get('action')}", flush=True)
                 if ev.get("type") == "alert":
                     print(f"[alert] {ev['vehicle_id']} {ev['label']} {ev['state']} "
                           f"conf={ev['confidence']} {ev['signals_triggered']}", flush=True)
@@ -133,7 +165,7 @@ async def run(stop=None):
             s = det.stats
             print(f"[detector] in={s['in']} telemetry={s['telemetry']} dup={s['duplicates']} "
                   f"invalid={s['invalid']} late={s['late']} resets={s['resets']} errors={s['errors']} "
-                  f"alerts={s['alerts']} fwd={s['forwarded']} bad_json={bad_json} "
+                  f"alerts={s['alerts']} fwd={s['forwarded']} bad_json={bad_json} oversized={oversized} "
                   f"delivery_errors={transport.delivery_errors} vehicles={len(det.vehicles)}"
                   + (f" challenges={challenges.stats['sent']} (spot {challenges.stats['spot']}, "
                      f"failed {challenges.stats['failed']}, budget {challenges.tokens:.1f})" if challenges else ""),

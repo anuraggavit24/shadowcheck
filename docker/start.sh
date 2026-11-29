@@ -33,7 +33,9 @@ case "$COMPONENT" in
     ;;
   dashboard)
     cd /app/dashboard
-    exec python -m uvicorn bridge:app --host 0.0.0.0 --port "${PORT:-8080}"
+    # --no-proxy-headers: the bridge itself decides whether X-Forwarded-For is trusted (TRUST_PROXY);
+    # uvicorn's own rewriting would let a local client pick its address and dodge the PIN lockout
+    exec python -m uvicorn bridge:app --host 0.0.0.0 --port "${PORT:-8080}" --no-proxy-headers
     ;;
   *)
     echo "[shadowcheck] COMPONENT must be simulator, detector, correlator or dashboard" >&2

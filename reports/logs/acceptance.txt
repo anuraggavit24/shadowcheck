@@ -1,0 +1,128 @@
+All results below are measured on simulated data.
+
+T1 malformed / fuzzed input
+  [PASS] 12 malformed messages handled without error
+  [PASS] 3000 fuzzed messages: none raised - raised=0
+  [PASS] 3000 fuzzed messages: no internal errors (all rejected by validation) - internal errors=0
+  [PASS] 100k nested brackets: decode error is catchable
+T2 network outage, then buffered burst (clean fleet)
+  [PASS] seed 3,  10s outage: no attack/fault alerts - []
+  [PASS] seed 3,  60s outage: no attack/fault alerts - []
+  [PASS] seed 3, 600s outage: no attack/fault alerts - []
+  [PASS] seed 5,  10s outage: no attack/fault alerts - []
+  [PASS] seed 5,  60s outage: no attack/fault alerts - []
+  [PASS] seed 5, 600s outage: no attack/fault alerts - []
+T2b detector starts behind a 60 s consumer backlog
+  [PASS] seed 3: no alerts while catching up - []
+  [PASS] seed 5: no alerts while catching up - []
+T6 real clock attack around an outage is still caught
+  [PASS] seed 3, clock attack before outage: V07 caught, no other car flagged - caught=True others=[]
+  [PASS] seed 3, clock attack during outage: V07 caught, no other car flagged - caught=True others=[]
+  [PASS] seed 3, clock attack after  outage: V07 caught, no other car flagged - caught=True others=[]
+  [PASS] seed 5, clock attack before outage: V07 caught, no other car flagged - caught=True others=[]
+  [PASS] seed 5, clock attack during outage: V07 caught, no other car flagged - caught=True others=[]
+  [PASS] seed 5, clock attack after  outage: V07 caught, no other car flagged - caught=True others=[]
+T7 delivery gate (fake broker; repeat against real Kafka by hand)
+[detector] world: towers=61 from world/, roads=40449 segments, terrain=yes, bridges/tunnels=none
+[detector] handover map: 151 tower pairs from /home/claude/sc/data/world/handover_map.json
+[detector] sensor signatures: off (SENSOR_KEY_SECRET unset); trip audits: on
+[detector] started: fake; 61 towers
+[detector] cold start for V01: warm-up 60s, reduced confidence
+[detector] cold start for V02: warm-up 60s, reduced confidence
+[detector] cold start for V03: warm-up 60s, reduced confidence
+[detector] cold start for V04: warm-up 60s, reduced confidence
+[detector] cold start for V05: warm-up 60s, reduced confidence
+[detector] cold start for V06: warm-up 60s, reduced confidence
+[detector] cold start for V07: warm-up 60s, reduced confidence
+[detector] cold start for V08: warm-up 60s, reduced confidence
+[detector] cold start for V09: warm-up 60s, reduced confidence
+[detector] cold start for V10: warm-up 60s, reduced confidence
+[detector] cold start for V11: warm-up 60s, reduced confidence
+[detector] cold start for V12: warm-up 60s, reduced confidence
+[detector] cold start for V13: warm-up 60s, reduced confidence
+[detector] cold start for V14: warm-up 60s, reduced confidence
+[detector] cold start for V15: warm-up 60s, reduced confidence
+[detector] cold start for V16: warm-up 60s, reduced confidence
+[detector] cold start for V17: warm-up 60s, reduced confidence
+[detector] cold start for V18: warm-up 60s, reduced confidence
+[detector] cold start for V19: warm-up 60s, reduced confidence
+[detector] cold start for V20: warm-up 60s, reduced confidence
+[detector] cold start for V21: warm-up 60s, reduced confidence
+[detector] cold start for V22: warm-up 60s, reduced confidence
+[detector] cold start for V23: warm-up 60s, reduced confidence
+[detector] cold start for V24: warm-up 60s, reduced confidence
+[audit] V07 insufficient_data insufficient_data: not enough cell handovers yet in this trip
+[alert] V07 suspected_attack active conf=0.588 ['position_jump', 'tower_mismatch']
+[detector] waiting for broker: 24 outputs undelivered (5s)
+[detector] waiting for broker: 24 outputs undelivered (10s)
+[detector] waiting for broker: 24 outputs undelivered (15s)
+[detector] waiting for broker: 24 outputs undelivered (20s)
+[detector] waiting for broker: 24 outputs undelivered (25s)
+[detector] waiting for broker: 24 outputs undelivered (30s)
+[audit] V22 insufficient_data insufficient_data: not enough cell handovers yet in this trip
+[detector] stopped
+  [PASS] outage then recovery: exit 0, no input acked before its outputs were delivered - exit=0 early_acks=0 pending=0
+[detector] world: towers=61 from world/, roads=40449 segments, terrain=yes, bridges/tunnels=none
+[detector] handover map: 151 tower pairs from /home/claude/sc/data/world/handover_map.json
+[detector] sensor signatures: off (SENSOR_KEY_SECRET unset); trip audits: on
+[detector] started: fake; 61 towers
+[detector] cold start for V01: warm-up 60s, reduced confidence
+[detector] cold start for V02: warm-up 60s, reduced confidence
+[detector] cold start for V03: warm-up 60s, reduced confidence
+[detector] cold start for V04: warm-up 60s, reduced confidence
+[detector] cold start for V05: warm-up 60s, reduced confidence
+[detector] cold start for V06: warm-up 60s, reduced confidence
+[detector] cold start for V07: warm-up 60s, reduced confidence
+[detector] cold start for V08: warm-up 60s, reduced confidence
+[detector] cold start for V09: warm-up 60s, reduced confidence
+[detector] cold start for V10: warm-up 60s, reduced confidence
+[detector] cold start for V11: warm-up 60s, reduced confidence
+[detector] cold start for V12: warm-up 60s, reduced confidence
+[detector] cold start for V13: warm-up 60s, reduced confidence
+[detector] cold start for V14: warm-up 60s, reduced confidence
+[detector] cold start for V15: warm-up 60s, reduced confidence
+[detector] cold start for V16: warm-up 60s, reduced confidence
+[detector] cold start for V17: warm-up 60s, reduced confidence
+[detector] cold start for V18: warm-up 60s, reduced confidence
+[detector] cold start for V19: warm-up 60s, reduced confidence
+[detector] cold start for V20: warm-up 60s, reduced confidence
+[detector] cold start for V21: warm-up 60s, reduced confidence
+[detector] cold start for V22: warm-up 60s, reduced confidence
+[detector] cold start for V23: warm-up 60s, reduced confidence
+[detector] cold start for V24: warm-up 60s, reduced confidence
+[audit] V07 insufficient_data insufficient_data: not enough cell handovers yet in this trip
+[alert] V07 suspected_attack active conf=0.588 ['position_jump', 'tower_mismatch']
+[detector] 24 outputs rejected by the broker; exiting without committing this batch so it is re-read after restart
+[detector] stopped
+  [PASS] broker rejects outputs: exit 1, failed batch left uncommitted for re-read - exit=1 failed_batch_acked=False
+T8 forged lower seq
+  [PASS] seq=0 on a car under attack is reported as a SUSPICIOUS reset - {'msg_id': '438d6a3d-9222-44c0-b546-c81d463ef187', 'type': 'device_reset', 'source': 'shadowcheck-detector', 'vehicle_id': 'V07', 'route_id': 'R2', 'ts': 1800000220824, 'reason': 'seq_restart', 'previous_seq': 220, 'seq': 0, 'previous_odometer_km': 43393.365, 'odometer_km': 43393.374, 'suspicious': True, 'open_alerts': ['suspected_attack']}
+R simulator restart
+  [PASS] seed 3: 24 resets, no false alerts after restart - resets=24 alerts=[]
+  [PASS] seed 5: 24 resets, no false alerts after restart - resets=24 alerts=[]
+T3 HDOP evasion (C3)
+  [PASS] stealth_lateral 1.0 m/s: caught 6/6 normally, 6/6 with faked HDOP 2.5
+  [PASS] stealth_drift 1.0 m/s: caught 6/6 normally, 5/6 with faked HDOP 2.5
+T9 fleet correlator
+  [PASS] clean fleet (10 min): no incidents, no handover failures - incidents=0 handover=131/0
+  [PASS] regional spoof -> one regional incident covering the victims - victims=['V07', 'V08', 'V09'] incidents=[('regional_spoof', ['V07', 'V08', 'V09'])]
+  [PASS] regional incident: reported positions collapsed (one transmitter)
+  [PASS] regional incident closed with a report
+  [PASS] jammer -> one suspected_jamming incident (not separate receiver faults) - jammed=['V07', 'V08', 'V09'] got=[['V07', 'V08', 'V09']]
+T10 challenge loop
+  [PASS] clean fleet (15 min): spot-checks sent, none failed, no alerts - {'sent': 35, 'spot': 35, 'passed': 32, 'failed': 0, 'inconclusive': 3, 'disagrees': 0, 'no_response': 0, 'denied_budget': 0, 'denied_cap': 0} alerts=0
+  [PASS] budget respected (<= 6/min plus the starting bucket) - sent=35
+  [PASS] spot-check results are passes - {'inconclusive', 'passed'}
+  [PASS] jumped car is challenged and fails - [('spot_check', 'passed'), ('spot_check', 'passed'), ('spot_check', 'passed'), ('spot_check', 'passed')]
+T11 same symptom, two causes
+  [PASS] V03 (frozen receiver) -> maintenance only, V09 (spoofer freeze) -> security, nobody else - V03=['sensor_fault'] V09=['suspected_attack'] others=[]
+T12 fuel leak
+  [PASS] fuel leak -> sensor_fault (fuel_loss) within 2 minutes - [(42, 'sensor_fault', ('fuel_loss',)), (58, 'sensor_fault', ('fuel_loss',))]
+T13 attack console allow-list
+  [PASS] allowed commands pass
+  [PASS] everything else is refused
+E evaluation (attacks, faults, bad data)
+  [PASS] seed 3: detection 54/54, false attack episodes 0
+  [PASS] seed 5: detection 52/52, false attack episodes 0
+
+ALL PASSED

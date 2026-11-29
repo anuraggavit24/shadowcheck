@@ -89,5 +89,12 @@
     "mandatory": false,
     "default_value": "claude-haiku-5-5",
     "about_variable": "Model for incident reports"
+  },
+  {
+    "env_name": "CORRELATOR_MAX_CARS",
+    "variable_type": "String",
+    "mandatory": false,
+    "default_value": "5000",
+    "about_variable": "Most vehicles kept in memory"
   }
 ]

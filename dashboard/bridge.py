@@ -22,6 +22,7 @@ Try the UI without Kafka:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import hmac
 import json
 import logging
@@ -63,9 +64,24 @@ TRAIL_POINTS = int(os.environ.get("TRAIL_POINTS", "90"))
 RECENT_CLEARED = int(os.environ.get("RECENT_CLEARED", "30"))
 RECENT_EVENTS = int(os.environ.get("RECENT_EVENTS", "30"))
 STATIC_DIR = Path(__file__).parent / "static"
+WORLD_DIR = Path(os.environ.get("WORLD_DIR") or (Path(__file__).parent.parent / "data" / "world"))
+# Optional viewer token. Unset = public dashboard (hackathon demo: judges open the link). Set it for
+# anything real: the page then needs ?token=... and the WebSocket refuses connections without it.
+VIEW_TOKEN = os.environ.get("VIEW_TOKEN", "")
+MAX_WS_CLIENTS = int(os.environ.get("MAX_WS_CLIENTS", "100"))
+ALLOWED_ORIGINS = {o.strip().rstrip("/") for o in os.environ.get("ALLOWED_ORIGINS", "").split(",") if o.strip()}
+# Behind Condense's ingress the proxy appends the real client address to X-Forwarded-For. Without a
+# proxy that header is attacker-controlled, so it is only trusted when TRUST_PROXY=1 (the default
+# matches the Condense deployment; set 0 when the bridge is reachable directly).
+TRUST_PROXY = os.environ.get("TRUST_PROXY", "1") == "1"
+MAX_VEHICLES = int(os.environ.get("DASH_MAX_VEHICLES", "500"))
+MAX_TICKETS = 200
+STALE_S = 15.0
+SAFE_ID = re.compile(r"^[A-Za-z0-9_.:-]{1,32}$")
 
 # message types on the topic that the screen does not use
-IGNORED_TYPES = {"challenge", "challenge_response", "telemetry", "trusted_location", "quarantine"}
+IGNORED_TYPES = {"challenge", "challenge_response", "telemetry", "trusted_location", "quarantine",
+                 "audit_request"}
 LABEL_RANK = ("suspected_attack", "sensor_fault", "data_quality")
 
 # ---------------------------------------------------------------- normalisation
@@ -138,7 +154,8 @@ def kind_of(m: dict) -> str:
     k = str(first(m, "type", "kind", "msg_type", "message_type", "event") or "").lower()
     if k in IGNORED_TYPES:
         return "ignore"
-    for name in ("incident_report", "incident", "label_upgrade", "challenge_result", "fleet_evidence"):
+    for name in ("incident_report", "incident", "label_upgrade", "challenge_result", "fleet_evidence",
+                 "maintenance_ticket", "trip_audit", "ground_truth"):
         if k == name:
             return name
     if "reset" in k:
@@ -179,12 +196,60 @@ def normalize(m: dict) -> Optional[dict]:
     vid = first(m, "vehicle_id", "vehicle", "vid", "car_id", "device_id", "id")
     if not isinstance(vid, (str, int)) or isinstance(vid, bool) or str(vid).strip() == "":
         return None
-    vid = str(vid).strip()[:32]
+    vid = str(vid).strip()
+    if not SAFE_ID.match(vid):
+        return None                                  # odd / oversized / HTML-ish ids never reach the page
 
     if kind == "label_upgrade":
         return {"kind": "upgrade", "vehicle": vid, "from_alert_id": _str(m.get("from_alert_id"), 64),
                 "to_alert_id": _str(m.get("to_alert_id"), 64), "after_s": _num(m.get("upgraded_after_s")),
                 "reason": _str(m.get("reason")) or "", "ts": ts}
+    if kind == "maintenance_ticket":
+        tid = _str(m.get("ticket_id"), 64)
+        if not tid:
+            return None
+        return {"kind": "ticket", "vehicle": vid, "ticket_id": tid, "state": _str(m.get("state"), 16) or "open",
+                "fault": _str(m.get("fault"), 40) or "", "component": _str(m.get("component"), 60) or "",
+                "severity": _str(m.get("severity"), 12) or "", "action": _str(m.get("action"), 200) or "",
+                "evidence": _str(m.get("evidence"), 300) or "",
+                "excluded": _strs(m.get("excluded_from_security_checks"), 8, 16),
+                "opened_at": _secs(m.get("opened_at")) or ts, "ts": ts}
+    if kind == "trip_audit":
+        def row(r):
+            if not isinstance(r, dict):
+                return None
+            return {k: (r.get(k) if isinstance(r.get(k), (int, float)) and not isinstance(r.get(k), bool)
+                        and math.isfinite(r.get(k)) else _str(r.get(k), 120))
+                    for k in ("feature", "expected", "measured", "unit", "z", "band", "note")}
+        segs = []
+        for sg in (m.get("segments") or [])[:6] if isinstance(m.get("segments"), list) else []:
+            if not isinstance(sg, dict):
+                continue
+            ho = sg.get("handover") if isinstance(sg.get("handover"), dict) else None
+            segs.append({"from_cell": _str(sg.get("from_cell"), 40), "to_cell": _str(sg.get("to_cell"), 40),
+                         "seconds": _num(sg.get("seconds")),
+                         "rows": [x for x in (row(r) for r in (sg.get("rows") or [])[:10]) if x],
+                         "handover": ({"spot": _point(ho.get("spot")), "gps": _point(ho.get("gps")),
+                                       "band": _str(ho.get("band"), 12), "z": _num(ho.get("z"))} if ho else None)})
+        tri = m.get("trilateration") if isinstance(m.get("trilateration"), dict) else None
+        feats = m.get("features") if isinstance(m.get("features"), dict) else {}
+        return {"kind": "audit", "vehicle": vid, "audit_id": _str(m.get("audit_id"), 64) or "",
+                "trigger": _str(m.get("trigger"), 16) or "", "verdict": _str(m.get("verdict"), 24) or "",
+                "diagnosis": _str(m.get("diagnosis"), 32) or "", "summary": _str(m.get("summary"), 300) or "",
+                "features": {str(k)[:24]: _str(v, 12) for k, v in list(feats.items())[:12] if isinstance(v, str)},
+                "totals": [x for x in (row(r) for r in (m.get("totals") or [])[:12]) if x]
+                if isinstance(m.get("totals"), list) else [],
+                "segments": segs,
+                "tri_points": [{"gps": _point(p.get("gps")), "cells": _point(p.get("cells"))}
+                               for p in (tri.get("points") or [])[:6] if isinstance(p, dict)] if tri else [],
+                "hash": _str((m.get("chain") or {}).get("hash") if isinstance(m.get("chain"), dict) else None, 80),
+                "ts": ts}
+    if kind == "ground_truth":
+        lat, lon = _num(m.get("lat")), _num(m.get("lon"))
+        if lat is None or lon is None:
+            return None
+        return {"kind": "truth", "vehicle": vid, "lat": lat, "lon": lon, "spoofing": bool(m.get("spoofing")),
+                "arrived": bool(m.get("arrived")), "ts": ts}
     if kind == "challenge_result":
         return {"kind": "challenge", "vehicle": vid, "result": _str(m.get("result"), 16) or "?",
                 "trigger": _str(m.get("trigger"), 24) or "", "detail": _str(m.get("detail"), 300) or "", "ts": ts}
@@ -240,6 +305,9 @@ def normalize(m: dict) -> Optional[dict]:
         "fuel_l": _num(m.get("fuel_l")), "rpm": _num(m.get("rpm")),
         "challenge": ({"state": _str(ch.get("state"), 16), "detail": _str(ch.get("detail"), 200),
                        "ts": _secs(ch.get("ts"))} if ch else None),
+        "signed": m.get("signed") if isinstance(m.get("signed"), bool) else None,
+        "excluded": _strs(m.get("excluded_sensors"), 8, 16),
+        "cell_err_db": _num(m.get("cell_err_db")),
         "on_structure": bool(first(m, "on_structure") or False),
         "unmapped_road": bool(first(m, "unmapped_road") or False),
         "ts": ts,
@@ -262,6 +330,9 @@ class Hub:
         self.challenges: dict[str, deque] = {}         # vehicle -> recent results
         self.evidence: dict[str, deque] = {}           # vehicle -> recent fleet evidence
         self.launched: dict[str, tuple] = {}           # vehicle -> (time, command) from the console
+        self.tickets: dict[str, dict] = {}             # open maintenance tickets
+        self.audits: dict[str, deque] = {}             # vehicle -> recent trip audits
+        self.truth: dict[str, deque] = {}              # simulator ground truth (judge trip car only)
         self.clients: set[WebSocket] = set()
         self.queue: Optional[asyncio.Queue] = None
         self.loop: Optional[asyncio.AbstractEventLoop] = None
@@ -277,7 +348,37 @@ class Hub:
                 "events": list(self.events), "incidents": list(self.incidents.values()),
                 "reports": list(self.reports.values()), "upgrades": list(self.upgrades.values()),
                 "challenges": {k: list(v) for k, v in self.challenges.items()},
-                "evidence": {k: list(v) for k, v in self.evidence.items()}}
+                "evidence": {k: list(v) for k, v in self.evidence.items()},
+                "tickets": list(self.tickets.values()),
+                "audits": {k: list(v) for k, v in self.audits.items()},
+                "truth": {k: list(v) for k, v in self.truth.items()},
+                "status": self.status()}
+
+    def status(self) -> dict:
+        """What the page shows in its status chip: connected / disconnected / demo / stale / no data."""
+        age = time.time() - self.last_msg if self.last_msg else None
+        if DEMO_FEED:
+            state = "demo"
+        elif not self.kafka_status.startswith("connected"):
+            state = "disconnected"
+        elif age is None:
+            state = "no_data"
+        elif age > STALE_S:
+            state = "stale"
+        else:
+            state = "live"
+        return {"state": state, "source": self.kafka_status, "last_msg_age_s": round(age, 1) if age else None}
+
+    def _room_for(self, vid: str) -> bool:
+        """Bound per-vehicle state: a flood of new ids evicts the longest-silent vehicle, never grows."""
+        if vid in self.vehicles or len(self.vehicles) < MAX_VEHICLES:
+            return True
+        old = min(self.vehicles, key=lambda v: self.vehicles[v].get("ts") or 0)
+        if time.time() - (self.vehicles[old].get("ts") or 0) < 300:
+            return False
+        for d in (self.vehicles, self.trails, self.challenges, self.evidence, self.audits, self.truth):
+            d.pop(old, None)
+        return True
 
     def _caught(self, vid: str, first_ts: float) -> Optional[float]:
         """Seconds from a console launch on this car to its first alert, if it was launched here."""
@@ -316,7 +417,30 @@ class Hub:
         if k == "upgrade":
             if n["from_alert_id"]:
                 self.upgrades[n["from_alert_id"]] = n
+                while len(self.upgrades) > 500:
+                    self.upgrades.pop(next(iter(self.upgrades)))
             return {"type": "upgrade", "u": n}
+        if "vehicle" in n and not self._room_for(n["vehicle"]):
+            self.rejected += 1
+            return None
+        if k == "ticket":
+            if n["state"] in ("resolved", "closed"):
+                self.tickets.pop(n["ticket_id"], None)
+            else:
+                self.tickets[n["ticket_id"]] = n
+                if len(self.tickets) > MAX_TICKETS:
+                    for tid in sorted(self.tickets, key=lambda t: self.tickets[t]["ts"])[:-MAX_TICKETS]:
+                        self.tickets.pop(tid, None)
+            return {"type": "ticket", "t": n}
+        if k == "audit":
+            self.audits.setdefault(n["vehicle"], deque(maxlen=3)).appendleft(n)
+            return {"type": "audit", "a": n}
+        if k == "truth":
+            if n["vehicle"] not in self.truth and len(self.truth) >= 5:
+                return None
+            self.truth.setdefault(n["vehicle"], deque(maxlen=900)).append(
+                [round(n["lat"], 6), round(n["lon"], 6), int(n["spoofing"])])
+            return {"type": "truth", "g": n}
         if k == "challenge":
             self.challenges.setdefault(n["vehicle"], deque(maxlen=5)).appendleft(n)
             return {"type": "challenge", "c": n}
@@ -336,6 +460,9 @@ class Hub:
             self.cleared.appendleft(n)
         else:
             prev = self.active.get(aid)
+            if prev is None and len(self.active) >= 2000:
+                self.rejected += 1
+                return None
             if prev and prev.get("first_ts"):
                 n["first_ts"] = min(prev["first_ts"], n["first_ts"])
             if n["ttd_s"] is None:
@@ -360,8 +487,8 @@ class Hub:
         dead = []
         for ws in list(self.clients):
             try:
-                await ws.send_text(data)
-            except Exception:  # noqa: BLE001 - client went away
+                await asyncio.wait_for(ws.send_text(data), timeout=2.0)   # a stalled viewer can't block others
+            except Exception:  # noqa: BLE001 - client went away or too slow
                 dead.append(ws)
         for ws in dead:
             self.clients.discard(ws)
@@ -468,10 +595,22 @@ def demo_thread(stop: threading.Event) -> None:
 VID_RE = re.compile(r"^V\d{2}$")
 COMMANDS = {
     "attack": {"jump", "drift", "freeze", "clock", "stealth_drift", "stealth_lateral", "hop_reset"},
-    "fault": {"gps_dropout", "frozen_gps", "tyre_leak", "fuel_leak"},
+    "fault": {"gps_dropout", "frozen_gps", "tyre_leak", "fuel_leak", "wheel_sensor_dead", "odometer_stuck",
+              "gyro_bias", "tyre_sensor_stuck", "fuel_sensor_stuck", "rpm_stuck"},
+    "tamper": {"wheel", "odo", "rpm", "fuel", "tyres"},
+    "sattack": {"wheel_frozen", "wheel_up", "wheel_down", "wheel_random", "wheel_replay", "wheel_bias",
+                "odo_frozen", "odo_up", "odo_down", "odo_rollback", "odo_replay", "fuel_frozen", "fuel_up",
+                "fuel_down", "fuel_replay", "fuel_slow", "tyre_frozen", "tyre_up", "tyre_down", "tyre_all_down",
+                "tyre_slow", "imu_yaw_fake", "imu_frozen", "imu_replay", "imu_accel_fake", "rpm_random",
+                "rpm_frozen", "rpm_zero_moving", "ignition_off", "cell_forge", "rssi_forge", "cell_replay",
+                "gps_speed_fake", "gps_heading_fake", "gps_alt_fake", "gps_cn0_fake", "gps_sats_fake",
+                "gps_hdop_mask", "gps_replay", "coordinated", "coordinated_full"},
     "dq": {"missing_fields", "bad_values", "bad_types", "duplicate"},
 }
+TRIP_KINDS = COMMANDS["attack"] | {"none"}
 RATE_PER_MIN = int(os.environ.get("CONSOLE_RATE_PER_MIN", "12"))
+PIN_MAX_LEN = 128
+MAX_TRACKED_CLIENTS = 10_000
 PIN_FAILS_MAX = 5           # per client
 PIN_FAILS_GLOBAL = 30       # from everyone together: stops guessing with rotating addresses
 PIN_LOCK_S = 600
@@ -493,6 +632,13 @@ def parse_command(text: str) -> Optional[str]:
         return f"pair {args[0]} {args[1]}"
     if cmd == "clear" and len(args) == 1 and (args[0] == "all" or VID_RE.match(args[0])):
         return f"clear {args[0]}"
+    if cmd == "audit" and len(args) == 1 and VID_RE.match(args[0]):
+        return f"audit {args[0]}"
+    if cmd == "trip" and len(args) == 5:
+        route, nums, kind = parts[1].upper(), parts[2:5], parts[5].lower()
+        if (re.fullmatch(r"R\d{1,2}", route) and all(re.fullmatch(r"\d{1,3}", x) and int(x) <= 100 for x in nums)
+                and kind in TRIP_KINDS):
+            return f"trip {route} {int(nums[0])} {int(nums[1])} {int(nums[2])} {kind}"
     return None
 
 
@@ -505,10 +651,16 @@ class Console:
         self.sent = 0
 
     def client(self, request: Request) -> str:
-        # the ingress proxy APPENDS the real client address; earlier entries are client-supplied
-        fwd = request.headers.get("x-forwarded-for", "")
+        # the ingress proxy APPENDS the real client address; earlier entries are client-supplied.
+        # Without a proxy (TRUST_PROXY=0) the header is ignored: a client could put anything in it.
+        fwd = request.headers.get("x-forwarded-for", "") if TRUST_PROXY else ""
         ip = fwd.split(",")[-1].strip() if fwd else (request.client.host if request.client else "?")
         return ip[:64]
+
+    def _bound(self, d: dict) -> None:
+        if len(d) > MAX_TRACKED_CLIENTS:              # rotating addresses must not grow memory forever
+            for key in list(d)[: len(d) - MAX_TRACKED_CLIENTS]:
+                d.pop(key, None)
 
     def locked(self, who: str, now: float) -> bool:
         total = 0
@@ -524,6 +676,7 @@ class Console:
         return total >= PIN_FAILS_GLOBAL or (bool(q) and len(q) >= PIN_FAILS_MAX)
 
     def rate_ok(self, who: str, now: float) -> bool:
+        self._bound(self.hits)
         q = self.hits.setdefault(who, deque())
         while q and now - q[0] > 60:
             q.popleft()
@@ -532,9 +685,10 @@ class Console:
         q.append(now)
         return True
 
-    def publish(self, command: str) -> str:
+    def publish(self, command: str) -> tuple[bool, str]:
+        """-> (published, status). published is True only once the broker confirmed the command."""
         if DEMO_FEED or not KAFKA_BOOTSTRAP or not CONTROL_TOPIC:
-            return "not sent: no Kafka / CONTROL_TOPIC configured (demo mode)"
+            return False, "not sent: no Kafka / CONTROL_TOPIC configured (demo mode)"
         with self.lock:
             if self.producer is None:
                 from confluent_kafka import Producer
@@ -544,7 +698,7 @@ class Console:
         if left:
             raise RuntimeError("broker did not confirm the command")
         self.sent += 1
-        return "sent"
+        return True, "delivered to the simulator's control topic"
 
 
 console = Console()
@@ -570,11 +724,22 @@ async def _pump() -> None:
             await hub.broadcast(delta)
 
 
+async def _status_loop() -> None:
+    """Every 5 s tell the pages whether data is live, stale, demo or disconnected."""
+    while True:
+        await asyncio.sleep(5.0)
+        try:
+            await hub.broadcast({"type": "status", "s": hub.status()})
+        except Exception:  # noqa: BLE001
+            pass
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     hub.loop = asyncio.get_running_loop()
     hub.queue = asyncio.Queue(maxsize=10000)
     asyncio.create_task(_pump())
+    asyncio.create_task(_status_loop())
     if DEMO_FEED:
         threading.Thread(target=demo_thread, args=(_stop,), daemon=True).start()
     elif KAFKA_BOOTSTRAP:
@@ -591,14 +756,54 @@ async def lifespan(_app: FastAPI):
 api = FastAPI(title="ShadowCheck dashboard", lifespan=lifespan)
 
 
+def _token_ok(token: Optional[str]) -> bool:
+    if not VIEW_TOKEN:
+        return True
+    return isinstance(token, str) and hmac.compare_digest(
+        hashlib.sha256(token.encode("utf-8", "replace")).digest(), hashlib.sha256(VIEW_TOKEN.encode()).digest())
+
+
+SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    # map tiles come from CARTO / OSM; everything else is served from here
+    "Content-Security-Policy": ("default-src 'self'; img-src 'self' data: https://*.basemap.cartocdn.com "
+                                "https://tile.openstreetmap.org; style-src 'self' 'unsafe-inline'; "
+                                "script-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss:; "
+                                "frame-ancestors 'none'"),
+}
+
+
 @api.get("/")
-async def index() -> FileResponse:
-    return FileResponse(STATIC_DIR / "index.html")
+async def index(request: Request):
+    if not _token_ok(request.query_params.get("token")):
+        return JSONResponse({"error": "this dashboard needs ?token=..."}, status_code=401)
+    return FileResponse(STATIC_DIR / "index.html", headers=SECURITY_HEADERS)
+
+
+@api.get("/api/routes")
+async def routes() -> JSONResponse:
+    """Route names and simplified shapes for the console's trip planner (public map data only)."""
+    try:
+        with open(WORLD_DIR / "routes.json") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return JSONResponse({"routes": []})
+    out = []
+    for rid, r in list(data.items())[:20] if isinstance(data, dict) else []:
+        pts = r.get("points") if isinstance(r, dict) else None
+        if not isinstance(pts, list) or len(pts) < 2:
+            continue
+        step = max(1, len(pts) // 120)
+        out.append({"id": str(rid)[:8], "name": str(r.get("name", rid))[:60],
+                    "points": [[round(p[0], 5), round(p[1], 5)] for p in pts[::step] + [pts[-1]]]})
+    return JSONResponse({"routes": out})
 
 
 @api.get("/console")
 async def console_page() -> FileResponse:
-    return FileResponse(STATIC_DIR / "console.html")
+    return FileResponse(STATIC_DIR / "console.html", headers=SECURITY_HEADERS)
 
 
 @api.post("/api/command")
@@ -618,38 +823,69 @@ async def command(request: Request) -> JSONResponse:
     if not isinstance(body, dict):
         return JSONResponse({"ok": False, "error": "bad request"}, status_code=400)
     pin = body.get("pin") if isinstance(body.get("pin"), str) else ""
-    if not hmac.compare_digest(pin.encode()[:64], CONSOLE_PIN.encode()[:64]):
+    # full-length, constant-time comparison of digests (the old code compared only the first 64 bytes,
+    # so for a PIN longer than 64 characters the rest was never checked)
+    ok_pin = len(pin) <= PIN_MAX_LEN and hmac.compare_digest(
+        hashlib.sha256(pin.encode("utf-8", "replace")).digest(),
+        hashlib.sha256(CONSOLE_PIN.encode("utf-8", "replace")).digest())
+    if not ok_pin:
+        console._bound(console.fails)
         console.fails.setdefault(who, deque()).append(now)
         return JSONResponse({"ok": False, "error": "wrong PIN"}, status_code=401)
     cmd = parse_command(body.get("command"))
     if cmd is None:
         return JSONResponse({"ok": False, "error": "command not allowed"}, status_code=400)
     try:
-        status = await asyncio.get_running_loop().run_in_executor(None, console.publish, cmd)
+        published, status = await asyncio.get_running_loop().run_in_executor(None, console.publish, cmd)
     except Exception as exc:  # noqa: BLE001
         log.warning("console publish failed: %s", exc)
-        return JSONResponse({"ok": False, "error": "could not reach the simulator"}, status_code=502)
+        return JSONResponse({"ok": False, "accepted": True, "published": False, "command": cmd,
+                             "error": "command accepted but NOT delivered: the broker did not confirm it"},
+                            status_code=502)
     parts = cmd.split()
     targets = [p for p in parts[1:] if VID_RE.match(p)]
-    if parts[0] in ("attack", "fault", "regional", "jam", "pair", "dq"):
+    if published and parts[0] in ("attack", "fault", "regional", "jam", "pair", "dq", "tamper", "sattack"):
         for v in targets:
-            hub.launched[v] = (now, cmd)
+            hub.launched[v] = (now, cmd)               # "caught in N s" only counts commands really sent
+    if published and parts[0] == "trip":
+        hub.launched["V25"] = (now, cmd)
     log.info("console: %s -> %s", cmd, status)
-    return JSONResponse({"ok": True, "command": cmd, "status": status})
+    return JSONResponse({"ok": published, "accepted": True, "published": published, "command": cmd,
+                         "status": status}, status_code=200 if published else 503)
 
 
 @api.get("/health")
 async def health() -> JSONResponse:
     age = time.time() - hub.last_msg if hub.last_msg else None
-    return JSONResponse({"source": hub.kafka_status, "demo": DEMO_FEED, "lastMessageAgeS": age,
+    return JSONResponse({"status": hub.status()["state"], "source": hub.kafka_status, "demo": DEMO_FEED,
+                         "lastMessageAgeS": age,
                          "received": hub.received, "rejected": hub.rejected, "ignored": hub.ignored,
                          "vehicles": len(hub.vehicles), "activeAlerts": len(hub.active),
                          "incidents": len(hub.incidents), "viewers": len(hub.clients),
                          "console": bool(CONSOLE_PIN), "commandsSent": console.sent})
 
 
+def _origin_ok(ws: WebSocket) -> bool:
+    """Only pages served by this bridge (same host) or listed ALLOWED_ORIGINS may open the socket:
+    stops another website from reading the fleet through a visitor's browser."""
+    origin = (ws.headers.get("origin") or "").rstrip("/")
+    if not origin:
+        return True                                  # non-browser clients send no Origin
+    if origin in ALLOWED_ORIGINS:
+        return True
+    host = ws.headers.get("x-forwarded-host") if TRUST_PROXY else None
+    host = (host or ws.headers.get("host") or "").split(",")[0].strip()
+    return origin.split("://", 1)[-1] == host
+
+
 @api.websocket("/ws")
 async def ws(ws: WebSocket) -> None:
+    if not _origin_ok(ws) or not _token_ok(ws.query_params.get("token")):
+        await ws.close(code=1008)                    # policy violation
+        return
+    if len(hub.clients) >= MAX_WS_CLIENTS:
+        await ws.close(code=1013)                    # try again later
+        return
     await ws.accept()
     hub.clients.add(ws)
     try:
@@ -672,7 +908,7 @@ api.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
 def route_for(path: str) -> str:
-    for end in ("/ws", "/health", "/console", "/api/command"):
+    for end in ("/ws", "/health", "/console", "/api/command", "/api/routes"):
         if path.endswith(end):
             return end
     i = path.find("/static/")

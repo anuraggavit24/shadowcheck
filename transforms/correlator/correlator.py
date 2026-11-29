@@ -44,7 +44,9 @@ GOOD_HEALTH = 0.8
 FAULT_MEMORY_S = 600.0      # a fault this recent can be upgraded to the attack
 GPS_FAULT_SIGNALS = {"dr_residual", "speed_mismatch", "tower_mismatch", "off_road",
                      "altitude_mismatch", "gps_frozen", "engine_vs_gps"}
-HANDOVER_SLACK = 1.3        # old cell may be a little out of range at the moment of handover
+HANDOVER_SLACK = 1.3
+MAX_CARS = int(os.getenv("CORRELATOR_MAX_CARS", "5000"))
+CAR_IDLE_S = 1800.0        # old cell may be a little out of range at the moment of handover
 
 
 def haversine(lat1, lon1, lat2, lon2):
@@ -120,6 +122,14 @@ class Correlator:
         self.stats["in"] += 1
         car = self.cars.get(vid)
         if car is None:
+            if len(vid) > 32:
+                return out
+            if len(self.cars) >= MAX_CARS:
+                idle = [v for v, c in self.cars.items() if now - (c.ts or 0) > CAR_IDLE_S and not c.alerts]
+                if not idle:
+                    self.stats["cars_refused"] = self.stats.get("cars_refused", 0) + 1
+                    return out
+                del self.cars[idle[0]]
             car = self.cars[vid] = Car(vid)
         if typ == "vehicle_state":
             out += self._on_state(car, ev, now)
@@ -270,6 +280,11 @@ class Correlator:
                 vids = sorted(v for v, _, _ in g)
                 if kind_base == "jam" and len(vids) < 2:
                     continue                    # one car losing fix: receiver fault, not jamming
+                if kind_base == "jam" and self._healthy_inside(g, now) >= max(2, len(vids)):
+                    # a jammer silences every receiver in its range: at least as many healthy cars
+                    # INSIDE the area as victims means coincident receiver faults, not jamming
+                    self.stats["jam_vetoed"] = self.stats.get("jam_vetoed", 0) + 1
+                    continue
                 kind = ("regional_spoof" if len(vids) >= 2 else "single_spoof") if kind_base == "spoof" \
                     else "suspected_jamming"
                 inc = self._match(kind, vids)
@@ -286,6 +301,19 @@ class Correlator:
             if inc["state"] == "closed" and now - inc.get("closed_at", now) > 600:
                 del self.incidents[iid]
         return out
+
+    def _healthy_inside(self, group, now):
+        anchors = [a for _, a, _ in group]
+        c = _centroid(anchors)
+        radius = max([haversine(c[0], c[1], a[0], a[1]) for a in anchors] + [0.0]) + 300.0
+        vids = {v for v, _, _ in group}
+        n = 0
+        for car in self.cars.values():
+            if car.vid in vids or car.lat is None or now - car.ts > 30 or car.labels:
+                continue
+            if car.health >= GOOD_HEALTH and haversine(c[0], c[1], car.lat, car.lon) <= radius:
+                n += 1
+        return n
 
     def _match(self, kind, vids):
         for inc in self.incidents.values():

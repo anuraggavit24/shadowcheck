@@ -82,5 +82,33 @@
     "mandatory": true,
     "default_value": "0",
     "about_variable": "1 = built-in fake fleet, clearly labelled. Keep 0"
+  },
+  {
+    "env_name": "VIEW_TOKEN",
+    "variable_type": "Password",
+    "mandatory": false,
+    "default_value": "",
+    "about_variable": "Optional viewer token: when set the page needs ?token=... (leave empty for a public demo)"
+  },
+  {
+    "env_name": "TRUST_PROXY",
+    "variable_type": "String",
+    "mandatory": false,
+    "default_value": "1",
+    "about_variable": "1 = trust the last X-Forwarded-For hop (behind Condense ingress); 0 when reachable directly"
+  },
+  {
+    "env_name": "MAX_WS_CLIENTS",
+    "variable_type": "String",
+    "mandatory": false,
+    "default_value": "100",
+    "about_variable": "Most simultaneous dashboard viewers"
+  },
+  {
+    "env_name": "ALLOWED_ORIGINS",
+    "variable_type": "String",
+    "mandatory": false,
+    "default_value": "",
+    "about_variable": "Extra origins allowed to open the WebSocket (comma separated); same host is always allowed"
   }
 ]

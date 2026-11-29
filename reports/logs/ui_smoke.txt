@@ -1,0 +1,23 @@
+V25: trip on R1 from 5% to 70%, stealth_lateral spoof at 30%
+pipeline events: {'vehicle_state': 14940, 'trip_audit': 68, 'alert': 71, 'maintenance_ticket': 7, 'ground_truth': 540, 'challenge_result': 35, 'incident': 13}
+2026-11-29 07:38:37,647 WARNING KAFKA_BOOTSTRAP not set
+{
+ "cars": "25",
+ "tickets_html": "V03 \u00b7 repair ticket: wheel-speed sensor\nhigh \u00b7 3 min ago\ninspect the wheel-speed (ABS) sensor, tone ring and wiring\nwheel speed 0 km/h while the engine runs at 1681 rpm\nLeft out of the security checks until fixed: wheel",
+ "security": "V14 \u00b7 suspected attackchallenge failed\nsince 4 min ago\nTrip audit confirmed by a cell challenge \u00b7 Trip audit: GPS disagrees with sensors and cells \u00b7 Failed a challenge: its own cell readings contradict its GPS\nconfidence 95% \u00b7 active",
+ "incidents": "Single-car spoofing \u00b7 V14\nsince 4 min ago\none car spoofed; nearby healthy cars are unaffected (isolated, on-board or close-range spoofer); 2 healthy witness car(s) nearby see nothing unusual\nHealthy witnesses: V15, V17\nEvidence (1)",
+ "status": "Live",
+ "detail_title": "V25\nfault\nchallenge passed",
+ "audit_table": 1,
+ "truth_lines": 1
+}
+javascript errors: []
+  [PASS] cars rendered
+  [PASS] maintenance ticket shown
+  [PASS] attack in Security
+  [PASS] fleet incident shown
+  [PASS] status chip set
+  [PASS] V25 detail opens
+  [PASS] trip audit table rendered
+  [PASS] true track drawn
+  [PASS] no javascript errors

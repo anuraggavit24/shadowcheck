@@ -1,0 +1,18 @@
+
+CLEAN replay: 13 vehicle(s), 5.48 vehicle-hours of real driving
+  false alarm episodes: none  (0.00 per vehicle-hour)
+  OLIG_ceid_hbku           0.54 h  episodes=0  invalid msgs=0  errors=0
+  OLIG_duhail_8            0.49 h  episodes=0  invalid msgs=0  errors=0
+  OLIG_hbkuhome            0.29 h  episodes=0  invalid msgs=0  errors=0
+  OLIG_home_ceid           0.47 h  episodes=0  invalid msgs=0  errors=0
+  OLIG_home_duhail         0.37 h  episodes=0  invalid msgs=0  errors=0
+  OLIG_trace1              0.47 h  episodes=0  invalid msgs=0  errors=0
+  OLIG_trace2              0.64 h  episodes=0  invalid msgs=0  errors=0
+  OLIG_trace3              0.10 h  episodes=0  invalid msgs=0  errors=0
+  OLIG_trace4              0.52 h  episodes=0  invalid msgs=0  errors=0
+  OLIG_trace5              0.56 h  episodes=0  invalid msgs=0  errors=0
+  OLIG_trace6              0.31 h  episodes=0  invalid msgs=0  errors=0
+  OLIG_trace7              0.28 h  episodes=0  invalid msgs=0  errors=0
+  OLIG_trace8              0.44 h  episodes=0  invalid msgs=0  errors=0
+
+report -> reports/realdata/oligeri_clean.json

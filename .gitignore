@@ -1,10 +1,20 @@
-.env
-.venv/
+# Python caches and local environments
 __pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Secrets: never commit a real .env
+.env
+.env.*
+!.env.example
+
+# Simulator outputs
 simulator/ground_truth.jsonl
+simulator/towers.csv
 data/world/_roads_cache/
 data/world/_elevation_partial.json
-.claude/
-CLAUDE.md
-data/world/_structures_cache.json
-simulator/towers.csv
+
+# real-data runs (converted datasets are large; raw datasets are not ours to redistribute)
+data/real/

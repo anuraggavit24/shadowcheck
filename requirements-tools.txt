@@ -1,0 +1,3 @@
+# extra packages for the offline tools only (not needed by the Condense apps)
+numpy>=1.24   # tools/realdata/comma2k19.py
+pytest>=7

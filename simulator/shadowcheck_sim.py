@@ -13,6 +13,8 @@ odometer, fuel), IMU, tyres and the serving cell tower stay truthful.
 """
 
 import argparse
+import hashlib
+import hmac
 import bisect
 import csv
 import json
@@ -52,7 +54,57 @@ ROUTES_SPEC = {
 ATTACK_KINDS = ("drift", "jump", "clock", "freeze")
 # adaptive attacker (knows the detector): normal-looking signal, terrain-correct altitude
 STEALTH_KINDS = ("stealth_drift", "stealth_lateral", "hop_reset")
-FAULT_KINDS = ("gps_dropout", "frozen_gps", "tyre_leak", "fuel_leak")
+FAULT_KINDS = ("gps_dropout", "frozen_gps", "tyre_leak", "fuel_leak",
+               "wheel_sensor_dead", "odometer_stuck", "gyro_bias", "tyre_sensor_stuck",
+               "fuel_sensor_stuck", "rpm_stuck")
+SIGNED_SENSORS = ("wheel", "odo", "rpm", "fuel", "tyres")
+TAMPER_SENSORS = SIGNED_SENSORS
+# Sensor / telemetry ATTACKS for red-team runs. Unlike "tamper" (changed after signing, MAC fails), these
+# are forged at the source - a compromised ECU, a CAN injector before the security module, or a
+# compromised telematics unit - so every signature is VALID. Only physical consistency can catch them.
+SENSOR_ATTACKS = (
+    "wheel_frozen", "wheel_up", "wheel_down", "wheel_random", "wheel_replay", "wheel_bias",
+    "odo_frozen", "odo_up", "odo_down", "odo_rollback", "odo_replay",
+    "fuel_frozen", "fuel_up", "fuel_down", "fuel_replay", "fuel_slow",
+    "tyre_frozen", "tyre_up", "tyre_down", "tyre_all_down", "tyre_slow",
+    "imu_yaw_fake", "imu_frozen", "imu_replay", "imu_accel_fake",
+    "rpm_random", "rpm_frozen", "rpm_zero_moving", "ignition_off",
+    "cell_forge", "rssi_forge", "cell_replay",
+    "gps_speed_fake", "gps_heading_fake", "gps_alt_fake", "gps_cn0_fake", "gps_sats_fake",
+    "gps_hdop_mask", "gps_replay",
+    "coordinated", "coordinated_full")
+REPLAY_LAG_S = 60
+
+# ---------------------------------------------------------------- radio model
+# Every tower has its own transmit power (derived from its id, so the detector computes the
+# same value without a data-file change). Received signal = path loss + slow shadow fading
+# (correlated over ~10 s) + fast noise. The car switches cell like LTE event A3: a neighbour
+# must beat the serving cell by HO_HYST_DB for HO_TTT_S seconds.
+PL_P0_DBM, PL_N10, PL_D0_M = -55.0, 25.0, 50.0
+SHADOW_SIGMA_DB, SHADOW_TAU_S, FAST_SIGMA_DB = 3.0, 10.0, 1.0
+HO_HYST_DB, HO_TTT_S = 3.0, 2.0
+HO_DROP_DBM = -105.0         # serving cell this weak: switch to the best one immediately
+
+
+def tower_power_db(tower_id):
+    return int(hashlib.md5(tower_id.encode()).hexdigest()[:8], 16) % 13 - 6
+
+
+def mean_rssi(dist_m, power_db):
+    return PL_P0_DBM + power_db - PL_N10 * math.log10(max(dist_m, PL_D0_M) / PL_D0_M)
+
+
+def sensor_value(msg, sensor):
+    can = msg.get("can") if isinstance(msg.get("can"), dict) else {}
+    return {"wheel": can.get("wheel_speed_kmh"), "odo": can.get("odometer_km"), "rpm": can.get("rpm"),
+            "fuel": can.get("fuel_l"), "tyres": msg.get("tyres_psi")}[sensor]
+
+
+def sensor_mac(master, vid, sensor, ctr, value):
+    """SecOC-style: per-sensor key, MAC over the value and a freshness counter, truncated to 64 bits."""
+    key = hmac.new(master, f"{vid}:{sensor}".encode(), hashlib.sha256).digest()
+    body = f"{vid}|{sensor}|{ctr}|{json.dumps(value, separators=(',', ':'))}".encode()
+    return hmac.new(key, body, hashlib.sha256).hexdigest()[:16]
 DQ_KINDS = ("missing_fields", "bad_values", "bad_types", "duplicate")
 CHALLENGE_KEYS = ("wheel_speed", "odometer", "tower_neighbors", "imu_burst", "fuel", "tyres")
 
@@ -223,6 +275,12 @@ class Vehicle:
         self.cn0 = rng.uniform(38, 43)
         self.osnma_capable = rng.random() < 0.4   # Galileo OSNMA-capable receiver
         self.seq = 0
+        self.serving = None               # serving cell id
+        self.rssi = {}                    # tower_id -> current received signal (dBm)
+        self.shadow = {}                  # tower_id -> slow fading state (dB)
+        self.ho_cand, self.ho_since = None, 0.0
+        self.trip = None                  # judge-planned trip (start/end/spoof point)
+        self.sign_key = None              # fleet master secret for sensor MACs (None = unsigned)
         self.lat, self.lon, self.heading = route.at(self.d)
         if self.dir == -1:
             self.heading = (self.heading + 180) % 360
@@ -230,6 +288,7 @@ class Vehicle:
         self.accel = 0.0
         self.yaw = 0.0
         self.imu_hist = deque(maxlen=10)
+        self.hist = deque(maxlen=180)       # honest readings, for replay attacks
         self.prev_clean = None            # last reported (noise-free) GNSS fix
         self.last_gps_heading = self.heading
         self.last_gps_speed = 0.0
@@ -254,17 +313,24 @@ class Vehicle:
                 self.next_change = now + self.rng.uniform(20, 60)
 
         remaining = (r.length - self.d) if self.dir == 1 else self.d
-        if remaining < self.v * self.v / 4.0 + 10:       # brake before route end
+        if self.trip is not None:                        # judge trip: the end point is the destination
+            remaining = max(0.0, (self.trip["end_d"] - self.d) * self.dir)
+            if remaining <= 5.0:
+                self.trip["arrived"] = True
+        if remaining < self.v * self.v / 4.0 + 10 or (self.trip and self.trip.get("arrived")):
             self.target = 0.0
             self.next_change = max(self.next_change, now + 5)
 
+        if getattr(self, "refill_pending", False):     # driver pulls over to refill the tyre
+            self.target = 0.0
+            self.next_change = max(self.next_change, now + 30)
         dv = max(-2.5 * dt, min(1.5 * dt, self.target - self.v))
         self.v = max(0.0, self.v + dv)
         self.accel = dv / dt
         self.d = max(0.0, min(r.length, self.d + self.dir * self.v * dt))
 
         remaining = (r.length - self.d) if self.dir == 1 else self.d
-        if remaining <= 10 and self.v < 0.3:              # turn around at the end
+        if remaining <= 10 and self.v < 0.3 and self.trip is None:   # turn around at the end
             self.dir = -self.dir
             self.next_change = now + self.rng.uniform(5, 15)
 
@@ -286,6 +352,11 @@ class Vehicle:
         self.heat += (heat_target - self.heat) * dt / 600.0
         if self.event and self.event["kind"] == "tyre_leak":
             self.leak[self.event["tyre"]] += 0.04 * dt
+        elif getattr(self, "refill_pending", False) and self.v < 0.5:
+            self.leak = [0.0] * 4                          # refilled while stopped
+            self.refill_pending = False
+
+        self._radio_step(dt, now)
 
         # satellites rise and set: the tracked count changes about once every 25 s, not every 2 s
         if self.rng.random() < 0.04 * dt:
@@ -296,6 +367,186 @@ class Vehicle:
         self.imu_hist.append({"t": int(now * 1000),
                               "accel_long_ms2": round(self.accel + self.rng.gauss(0, 0.05), 3),
                               "yaw_rate_dps": round(self.yaw + self.rng.gauss(0, 0.05), 3)})
+
+    def _radio_step(self, dt, now):
+        a = math.exp(-dt / SHADOW_TAU_S)
+        b = math.sqrt(1 - a * a) * SHADOW_SIGMA_DB
+        near = nearest_towers(self.towers, self.lat, self.lon, 5)
+        rssi = {}
+        for d, t in near:
+            tid = t["tower_id"]
+            p = t.setdefault("power_db", tower_power_db(tid))
+            sh = self.shadow.get(tid)
+            sh = self.rng.gauss(0, SHADOW_SIGMA_DB) if sh is None else a * sh + b * self.rng.gauss(0, 1)
+            self.shadow[tid] = sh
+            rssi[tid] = mean_rssi(d, p) + sh + self.rng.gauss(0, FAST_SIGMA_DB)
+        self.shadow = {k: v for k, v in self.shadow.items() if k in rssi}
+        self.rssi = rssi
+        best = max(rssi, key=rssi.get)
+        if self.serving not in rssi:              # lost the serving cell: reselect at once
+            self.serving, self.ho_cand = best, None
+            return
+        if rssi[self.serving] < HO_DROP_DBM and best != self.serving:   # signal too weak (LTE A2): move now
+            self.serving, self.ho_cand = best, None
+            return
+        if best != self.serving and rssi[best] > rssi[self.serving] + HO_HYST_DB:
+            if self.ho_cand == best:
+                if now - self.ho_since >= HO_TTT_S:
+                    self.serving, self.ho_cand = best, None
+            else:
+                self.ho_cand, self.ho_since = best, now
+        else:
+            self.ho_cand = None
+
+    def _sensor_faults(self, msg, ev):
+        k = ev["kind"]
+        can = msg["can"]
+        if k == "wheel_sensor_dead":
+            can["wheel_speed_kmh"] = 0.0
+        elif k == "odometer_stuck":
+            can["odometer_km"] = ev.setdefault("odo", can["odometer_km"])
+        elif k == "gyro_bias":
+            msg["imu"]["yaw_rate_dps"] = round(msg["imu"]["yaw_rate_dps"] + ev["bias"], 3)
+        elif k == "tyre_sensor_stuck":
+            msg["tyres_psi"][ev["tyre"]] = ev.setdefault("psi", msg["tyres_psi"][ev["tyre"]])
+        elif k == "fuel_sensor_stuck":
+            can["fuel_l"] = ev.setdefault("fuel", can["fuel_l"])
+        elif k == "rpm_stuck":
+            can["rpm"] = ev.setdefault("rpm", can["rpm"])
+
+    def _sign(self, msg):
+        if not self.sign_key:
+            return
+        self.sig_ctr = getattr(self, "sig_ctr", 0) + 1
+        msg["sig"] = {"c": self.sig_ctr,
+                      "m": {s: sensor_mac(self.sign_key, self.id, s, self.sig_ctr, sensor_value(msg, s))
+                            for s in SIGNED_SENSORS}}
+
+    def _forged_cell(self, lat, lon):
+        """What a compromised telematics unit would report to look like it is at (lat, lon): the public
+        tower list plus the path-loss model, no fading."""
+        near = nearest_towers(self.towers, lat, lon, 4)
+        rows = [(t["tower_id"], mean_rssi(d, t.setdefault("power_db", tower_power_db(t["tower_id"]))))
+                for d, t in near]
+        return rows
+
+    def _sensor_attack(self, msg, ev, now):
+        k = ev["kind"]
+        el = now - ev["start"]
+        can, gps = msg["can"], msg["gps"]
+        lag = self.hist[-REPLAY_LAG_S] if len(self.hist) > REPLAY_LAG_S else None
+        first = ev.setdefault("first", {"wheel": can["wheel_speed_kmh"], "odo": can["odometer_km"],
+                                        "fuel": can["fuel_l"], "rpm": can["rpm"], "imu": dict(msg["imu"]),
+                                        "tyres": list(msg["tyres_psi"])})
+        tyre = ev.setdefault("tyre", self.rng.randrange(4))
+        if k == "wheel_frozen":
+            can["wheel_speed_kmh"] = first["wheel"]
+        elif k == "wheel_up":
+            can["wheel_speed_kmh"] = round(can["wheel_speed_kmh"] * 1.25, 2)
+        elif k == "wheel_down":
+            can["wheel_speed_kmh"] = round(can["wheel_speed_kmh"] * 0.75, 2)
+        elif k == "wheel_random":
+            can["wheel_speed_kmh"] = round(self.rng.uniform(0, 120), 2)
+        elif k == "wheel_replay" and lag:
+            can["wheel_speed_kmh"] = lag["wheel"]
+        elif k == "wheel_bias":
+            can["wheel_speed_kmh"] = round(can["wheel_speed_kmh"] * (1 + min(0.3, 0.002 * el)), 2)
+        elif k == "odo_frozen":
+            can["odometer_km"] = first["odo"]
+        elif k in ("odo_up", "odo_down"):
+            f = 1.5 if k == "odo_up" else 0.6
+            can["odometer_km"] = round(first["odo"] + (can["odometer_km"] - first["odo"]) * f, 3)
+        elif k == "odo_rollback":
+            can["odometer_km"] = round(can["odometer_km"] - 5.0, 3)
+        elif k == "odo_replay" and lag:
+            can["odometer_km"] = lag["odo"]
+        elif k == "fuel_frozen":
+            can["fuel_l"] = first["fuel"]
+        elif k == "fuel_up":
+            can["fuel_l"] = round(can["fuel_l"] + 8.0, 3)
+        elif k == "fuel_down":
+            can["fuel_l"] = round(max(0.0, can["fuel_l"] - 8.0), 3)
+        elif k == "fuel_replay" and lag:
+            can["fuel_l"] = lag["fuel"]
+        elif k == "fuel_slow":
+            can["fuel_l"] = round(can["fuel_l"] + 0.003 * el, 3)        # fuel creeping UP while driving
+        elif k == "tyre_frozen":
+            msg["tyres_psi"][tyre] = first["tyres"][tyre]
+        elif k == "tyre_up":
+            msg["tyres_psi"][tyre] = round(msg["tyres_psi"][tyre] + 6.0, 2)
+        elif k == "tyre_down":
+            msg["tyres_psi"][tyre] = round(msg["tyres_psi"][tyre] - 7.0, 2)
+        elif k == "tyre_all_down":
+            msg["tyres_psi"] = [round(x - 6.0, 2) for x in msg["tyres_psi"]]
+        elif k == "tyre_slow":
+            msg["tyres_psi"][tyre] = round(msg["tyres_psi"][tyre] - min(10.0, 0.02 * el), 2)
+        elif k == "imu_yaw_fake":
+            msg["imu"]["yaw_rate_dps"] = round(msg["imu"]["yaw_rate_dps"] + 8.0 * math.sin(el / 10.0), 3)
+        elif k == "imu_frozen":
+            msg["imu"] = dict(first["imu"])
+        elif k == "imu_replay" and lag:
+            msg["imu"] = dict(lag["imu"])
+        elif k == "imu_accel_fake":
+            msg["imu"]["accel_long_ms2"] = round(msg["imu"]["accel_long_ms2"] + 3.0, 3)
+        elif k == "rpm_random":
+            can["rpm"] = int(self.rng.uniform(800, 6000))
+        elif k == "rpm_frozen":
+            can["rpm"] = first["rpm"]
+        elif k == "rpm_zero_moving":
+            can["rpm"] = 0
+        elif k == "ignition_off":
+            can["ignition"] = False
+            can["rpm"] = 0
+        elif k == "cell_forge":
+            far = max(self.towers, key=lambda t: haversine(self.lat, self.lon, t["lat"], t["lon"]))
+            msg["cell"] = {"tower_id": far["tower_id"], "rssi_dbm": -70.0}
+        elif k == "rssi_forge":
+            msg["cell"]["rssi_dbm"] = round(msg["cell"]["rssi_dbm"] + 15.0, 1)
+            for n in msg["cell"].get("neighbors", []):
+                n["rssi_dbm"] = round(n["rssi_dbm"] + 15.0, 1)
+        elif k == "cell_replay" and len(self.hist) > 120:
+            msg["cell"] = json.loads(json.dumps(self.hist[-120]["cell"]))
+        elif k == "gps_speed_fake" and gps.get("speed_kmh") is not None:
+            gps["speed_kmh"] = round(gps["speed_kmh"] * 1.6, 2)
+        elif k == "gps_heading_fake" and gps.get("heading_deg") is not None:
+            gps["heading_deg"] = round((gps["heading_deg"] + 90.0) % 360, 1)
+        elif k == "gps_alt_fake" and gps.get("alt_m") is not None:
+            gps["alt_m"] = round(gps["alt_m"] + 250.0, 1)
+        elif k in ("coordinated", "coordinated_full") and gps.get("lat") is not None:
+            # make wheels, odometer and yaw tell the same story as the fake GPS track
+            prev = ev.get("prev_fake")
+            if prev is not None:
+                dt = max(1e-3, now - prev[2])
+                dist = haversine(prev[0], prev[1], gps["lat"], gps["lon"])
+                ev["odo"] = ev.get("odo", first["odo"]) + dist / 1000.0
+                can["wheel_speed_kmh"] = round(dist / dt * 3.6, 2)
+                hdg = bearing(prev[0], prev[1], gps["lat"], gps["lon"]) if dist > 0.5 else ev.get("hdg", 0.0)
+                d_h = (hdg - ev.get("hdg", hdg) + 540) % 360 - 180
+                msg["imu"]["yaw_rate_dps"] = round(d_h / dt, 3)
+                ev["hdg"] = hdg
+            can["odometer_km"] = round(ev.get("odo", first["odo"]), 3)
+            ev["prev_fake"] = (gps["lat"], gps["lon"], now)
+            if k == "coordinated_full":
+                rows = self._forged_cell(gps["lat"], gps["lon"])
+                msg["cell"] = {"tower_id": rows[0][0], "rssi_dbm": round(rows[0][1], 1)}
+                if self.seq % 5 == 0:
+                    msg["cell"]["neighbors"] = [{"tower_id": t, "rssi_dbm": round(r, 1)} for t, r in rows[1:4]]
+                gps["osnma"] = "authenticated" if self.osnma_capable else "not_supported"
+
+    @staticmethod
+    def _tamper(msg, sensor):
+        """Change a reading AFTER it was signed (what an attacker without the key can do)."""
+        can = msg["can"]
+        if sensor == "fuel":
+            can["fuel_l"] = round(can["fuel_l"] + 4.0, 3)
+        elif sensor == "odo":
+            can["odometer_km"] = round(can["odometer_km"] + 0.5, 3)
+        elif sensor == "rpm":
+            can["rpm"] = can["rpm"] + 500
+        elif sensor == "wheel":
+            can["wheel_speed_kmh"] = round(can["wheel_speed_kmh"] + 20.0, 2)
+        elif sensor == "tyres":
+            msg["tyres_psi"][0] = round(msg["tyres_psi"][0] + 5.0, 2)
 
     # -- telemetry ----------------------------------------------------------
     def build(self, now):
@@ -347,6 +598,26 @@ class Vehicle:
                 cn0 = self.rng.gauss(50.5, 0.4)   # spoofers: strong, unnaturally uniform signal
                 sats = ev["sats"]
                 hdop = 0.6
+        elif ev and ev["category"] == "sattack":
+            el = now - ev["start"]
+            k = ev["kind"]
+            if k in ("coordinated", "coordinated_full", "gps_hdop_mask"):
+                # slow sideways push (like stealth_lateral); the CAN / IMU side is forged to match below
+                dist = ev["rate"] * el
+                b = math.radians(self.heading + 90)
+                clean_lat, clean_lon = offset(self.lat, self.lon, dist * math.cos(b), dist * math.sin(b))
+                if self.dem is not None:
+                    rep_alt = self.dem.at(clean_lat, clean_lon)
+                if k == "gps_hdop_mask":                 # claim an urban canyon to switch checks off
+                    hdop, sats, cn0 = 4.5, 5, cn0 - 7.0
+            elif k == "gps_replay" and len(self.hist) > 120:
+                old = self.hist[-120]
+                if old.get("lat") is not None:
+                    clean_lat, clean_lon = old["lat"], old["lon"]
+            elif k == "gps_cn0_fake":
+                cn0, sats, hdop = self.rng.gauss(52.0, 0.2), 16, 0.5
+            elif k == "gps_sats_fake":
+                sats = 22
         elif ev and ev["category"] == "fault":
             if ev["kind"] == "gps_dropout":
                 gps_valid = False
@@ -388,6 +659,8 @@ class Vehicle:
                 osnma = "not_supported"
             elif ev and ev["category"] == "attack":
                 osnma = "not_authenticated"
+            elif ev and ev["category"] == "sattack" and ev["kind"] in ("coordinated", "gps_hdop_mask", "gps_replay"):
+                osnma = "not_authenticated"                # an RF spoofer cannot forge Galileo's signatures
             elif self.multipath and now < self.mp_until and self.rng.random() < 0.3:
                 osnma = "not_authenticated"                # Galileo satellites blocked in the canyon
             else:
@@ -404,7 +677,13 @@ class Vehicle:
                    "osnma": "not_supported" if not self.osnma_capable else "not_authenticated"}
 
         wheel = self.v * 3.6 * self.odo_scale          # wheel-rotation based: shares the tyre error
-        dist_t, tower = nearest_towers(self.towers, self.lat, self.lon, 1)[0]  # true position
+        if self.serving is None:
+            self._radio_step(1.0, now)
+        cell = {"tower_id": self.serving, "rssi_dbm": round(self.rssi[self.serving], 1)}
+        if self.seq % 5 == 0:                          # periodic measurement report
+            cell["neighbors"] = [{"tower_id": t, "rssi_dbm": round(r, 1)}
+                                 for t, r in sorted(self.rssi.items(), key=lambda x: -x[1])
+                                 if t != self.serving][:3]
         msg = {
             "msg_id": str(uuid.uuid4()),
             "type": "telemetry",
@@ -421,9 +700,23 @@ class Vehicle:
             "imu": dict(self.imu_hist[-1]) if self.imu_hist else {"accel_long_ms2": 0.0, "yaw_rate_dps": 0.0},
             "tyres_psi": [round(c * (1 + self.heat) - l + self.rng.gauss(0, 0.05), 2)
                           for c, l in zip(self.cold_psi, self.leak)],
-            "cell": {"tower_id": tower["tower_id"], "rssi_dbm": self._rssi(dist_t)},
+            "cell": cell,
         }
         msg["imu"].pop("t", None)
+        self.hist.append({"wheel": msg["can"]["wheel_speed_kmh"], "odo": msg["can"]["odometer_km"],
+                          "fuel": msg["can"]["fuel_l"], "rpm": msg["can"]["rpm"], "imu": dict(msg["imu"]),
+                          "tyres": list(msg["tyres_psi"]), "cell": json.loads(json.dumps(msg["cell"])),
+                          "lat": self.lat, "lon": self.lon, "t": now})
+        if ev and ev["category"] == "fault":
+            self._sensor_faults(msg, ev)               # physical faults happen before signing
+        if ev and ev["category"] == "sattack":
+            self._sensor_attack(msg, ev, now)          # forged at the source: signatures stay valid
+        # what the car's own sensors just said (a forged source answers challenges the same way)
+        self.last_sent = {"wheel": msg["can"]["wheel_speed_kmh"], "odo": msg["can"]["odometer_km"],
+                          "fuel": msg["can"]["fuel_l"], "tyres": list(msg["tyres_psi"]), "imu": dict(msg["imu"])}
+        self._sign(msg)
+        if ev and ev["category"] == "tamper":
+            self._tamper(msg, ev["sensor"])            # tampering happens after signing
 
         out = [msg]
         if ev and ev["category"] == "dq" and self.rng.random() < 0.6:
@@ -447,8 +740,6 @@ class Vehicle:
                 out.append(json.loads(json.dumps(msg)))  # same msg_id, resent
         return out
 
-    def _rssi(self, dist_m):
-        return round(-55 - 25 * math.log10(max(dist_m, 50) / 50) + self.rng.gauss(0, 2), 1)
 
     # -- challenge response ---------------------------------------------------
     def respond(self, ch, now):
@@ -464,12 +755,38 @@ class Vehicle:
             data["tyres_psi"] = [round(c * (1 + self.heat) - l, 2) for c, l in zip(self.cold_psi, self.leak)]
         if "imu_burst" in req:
             data["imu_burst"] = list(self.imu_hist)
+        ev = self.event
+        ls = getattr(self, "last_sent", None)
+        if ls:
+            # the answer is read from the same sensors as the telemetry (so a faulty or forged sensor
+            # answers the same way); only tampering in transit (after signing) leaves it honest
+            for key, field in (("wheel_speed", "wheel_speed_kmh"), ("odometer", "odometer_km"), ("fuel", "fuel_l")):
+                if key in req:
+                    data[field] = ls[{"wheel_speed": "wheel", "odometer": "odo", "fuel": "fuel"}[key]]
+            if "tyres" in req:
+                data["tyres_psi"] = list(ls["tyres"])
+            if "imu_burst" in req and ev and ev["kind"].startswith(("imu_", "coordinated")):
+                data["imu_burst"] = [dict(ls["imu"]) for _ in range(5)]
+        if ev and ev["category"] == "sattack" and ev["kind"] == "coordinated_full" and ev.get("prev_fake"):
+            # compromised telematics unit: answers the challenge from the FAKE position as well
+            fl, fo, _ = ev["prev_fake"]
+            if "tower_neighbors" in req:
+                data["tower_neighbors"] = [{"tower_id": t, "rssi_dbm": round(r, 1)}
+                                           for t, r in self._forged_cell(fl, fo)]
+            if "odometer" in req:
+                data["odometer_km"] = round(ev.get("odo", self.odometer), 3)
+            req = [r for r in req if r not in ("tower_neighbors",)]
         if "tower_neighbors" in req:
-            data["tower_neighbors"] = [{"tower_id": t["tower_id"], "rssi_dbm": self._rssi(d)}
-                                       for d, t in nearest_towers(self.towers, self.lat, self.lon, 3)]
-        return {"msg_id": str(uuid.uuid4()), "type": "challenge_response",
-                "challenge_id": ch.get("challenge_id"), "vehicle_id": self.id,
-                "ts": int(now * 1000 + self.clock_offset_ms), "data": data}
+            data["tower_neighbors"] = [{"tower_id": t, "rssi_dbm": round(r, 1)}
+                                       for t, r in sorted(self.rssi.items(), key=lambda x: -x[1])[:3]]
+        out = {"msg_id": str(uuid.uuid4()), "type": "challenge_response",
+               "challenge_id": ch.get("challenge_id"), "vehicle_id": self.id,
+               "ts": int(now * 1000 + self.clock_offset_ms), "data": data}
+        if self.sign_key:
+            # authenticated answer: MAC over the challenge id (the nonce) and the canonical data
+            out["sig"] = sensor_mac(self.sign_key, self.id, "challenge", str(ch.get("challenge_id")),
+                                    json.dumps(data, sort_keys=True, separators=(",", ":")))
+        return out
 
 
 # ---------------------------------------------------------------- fleet
@@ -481,12 +798,15 @@ class Fleet:
         self.real_world = routes_spec is not ROUTES_SPEC
         self.routes = {rid: Route(rid, s) for rid, s in routes_spec.items()}
         self.towers = towers if towers else build_towers(self.routes)
+        secret = getattr(args, "sensor_key", None) or os.getenv("SENSOR_KEY_SECRET", "")
+        self.sign_key = secret.encode() if secret else None
         self.vehicles = {}
         n = 1
         for r in self.routes.values():
             for _ in range(args.per_route):
                 vid = f"V{n:02d}"
                 self.vehicles[vid] = Vehicle(vid, r, self.towers, random.Random(self.rng.random()), self.dem)
+                self.vehicles[vid].sign_key = self.sign_key
                 odo_err = getattr(args, "odo_error", 0.0) or 0.0
                 if odo_err:
                     self.vehicles[vid].odo_scale = 1.0 + self.rng.uniform(-odo_err, odo_err)
@@ -496,6 +816,7 @@ class Fleet:
         self.gt = gt
         self.lock = threading.RLock()
         self.pending = []                 # (due_time, vehicle_id, challenge)
+        self.outbox = []                  # extra messages for the telemetry topic (audit requests)
         self.auto = args.auto_rate > 0
         self.auto_rate = args.auto_rate if args.auto_rate > 0 else 0.002
         self.region_seq = 0
@@ -549,6 +870,64 @@ class Fleet:
                 hit.append(v.id)
         return f"{gid}: regional spoof on {', '.join(hit) if hit else 'no free vehicles in range'}"
 
+    def start_tamper(self, v, sensor, now, duration=None, source="manual"):
+        if v.event:
+            return f"{v.id} already has active event '{v.event['kind']}'"
+        if sensor not in TAMPER_SENSORS:
+            return f"unknown sensor '{sensor}' (use {', '.join(TAMPER_SENSORS)})"
+        ev = {"category": "tamper", "kind": "tamper", "label": "suspected_attack", "scope": "single",
+              "start": now, "end": now + duration if duration else None, "sensor": sensor}
+        self._activate(v, ev, source)
+        return f"{v.id}: tampering with its {sensor} readings (after signing)"
+
+    def start_sensor_attack(self, v, kind, now, duration=None, source="manual", rate=None):
+        if v.event:
+            return f"{v.id} already has active event '{v.event['kind']}'"
+        if kind not in SENSOR_ATTACKS:
+            return f"unknown sensor attack '{kind}' (use {', '.join(SENSOR_ATTACKS)})"
+        ev = {"category": "sattack", "kind": kind, "label": "suspected_attack", "scope": "single",
+              "start": now, "end": now + duration if duration else None,
+              "rate": rate if rate is not None else 0.5}
+        self._activate(v, ev, source)
+        return f"{v.id}: sensor attack {kind} started (forged at the source, signatures valid)"
+
+    def start_trip(self, route_id, start_pct, end_pct, spoof_pct, kind, now, source="manual"):
+        """A judge-planned trip: a dedicated car (V25) drives route_id from start% to end%, and the
+        attack 'kind' starts when it passes spoof%."""
+        r = self.routes.get(route_id)
+        if r is None:
+            return f"unknown route '{route_id}' (use {', '.join(sorted(self.routes))})"
+        if kind not in ATTACK_KINDS + STEALTH_KINDS + ("none",):
+            return f"unknown attack '{kind}'"
+        pcts = [max(0.0, min(100.0, float(x))) for x in (start_pct, end_pct, spoof_pct)]
+        if abs(pcts[1] - pcts[0]) < 5:
+            return "trip too short: start and end must be at least 5% of the route apart"
+        lo, hi = sorted(pcts[:2])
+        if kind != "none" and not lo <= pcts[2] <= hi:
+            return "the spoof point must lie between start and end"
+        old = self.vehicles.get("V25")
+        v = Vehicle("V25", r, self.towers, random.Random(self.rng.random()), self.dem)
+        v.sign_key = self.sign_key
+        v.odo_scale = 1.0
+        v.d = r.length * pcts[0] / 100.0
+        v.dir = 1 if pcts[1] > pcts[0] else -1
+        la, lo_, b = r.at(v.d)
+        v.lat, v.lon = la, lo_
+        v.heading = v.prev_heading = b if v.dir == 1 else (b + 180) % 360
+        if old is not None:
+            v.seq = old.seq + 1000            # keep the counter moving forward across trips
+        v.trip = {"route": route_id, "start_pct": pcts[0], "end_pct": pcts[1], "spoof_pct": pcts[2],
+                  "end_d": r.length * pcts[1] / 100.0, "spoof_d": r.length * pcts[2] / 100.0,
+                  "kind": kind, "fired_at": None, "arrived": False, "started": now}
+        self.vehicles["V25"] = v
+        return (f"V25: trip on {route_id} from {pcts[0]:.0f}% to {pcts[1]:.0f}%"
+                + (f", {kind} spoof at {pcts[2]:.0f}%" if kind != "none" else ", no attack"))
+
+    def request_audit(self, v, now):
+        self.outbox.append({"msg_id": str(uuid.uuid4()), "type": "audit_request", "vehicle_id": v.id,
+                            "ts": int(now * 1000)})
+        return f"{v.id}: trip audit requested"
+
     def start_jam(self, center, radius, now, duration=None, source="manual"):
         """A jammer: every free car within radius loses its GPS fix at once (receivers are fine)."""
         self.region_seq += 1
@@ -583,8 +962,10 @@ class Fleet:
               "start": now, "end": now + duration if duration else None}
         if kind == "frozen_gps":
             ev["lat"], ev["lon"] = v.lat, v.lon
-        elif kind == "tyre_leak":
+        elif kind in ("tyre_leak", "tyre_sensor_stuck"):
             ev["tyre"] = self.rng.randrange(4)
+        elif kind == "gyro_bias":
+            ev["bias"] = self.rng.choice([-1, 1]) * self.rng.uniform(1.2, 2.0)   # deg/s
         self._activate(v, ev, source)
         return f"{v.id}: fault {kind} started"
 
@@ -604,7 +985,7 @@ class Fleet:
         if not ev:
             return f"{v.id}: nothing active"
         if ev["kind"] == "tyre_leak":
-            v.leak = [0.0] * 4            # driver refilled; new reading becomes the baseline
+            v.refill_pending = True       # the driver refills at the next stop (never while driving)
         v.event = None
         self.gt.log(event="end", vehicle_id=v.id, category=ev["category"], kind=ev["kind"],
                     label=ev["label"], scope=ev["scope"], group=ev.get("group"), source=source)
@@ -646,9 +1027,23 @@ class Fleet:
         out = []
         with self.lock:
             for v in self.vehicles.values():
-                self.maybe_auto(v, now)
+                if v.trip is None:
+                    self.maybe_auto(v, now)
                 v.step(dt, now)
+                t = v.trip
+                if t and t["fired_at"] is None and t["kind"] != "none" and (v.d - t["spoof_d"]) * v.dir >= 0:
+                    t["fired_at"] = now
+                    self.start_attack(v, t["kind"], now, source="judge_trip")
                 out.extend(v.build(now))
+                if t:
+                    # demo only: the true position, so the dashboard can show what the detector never sees
+                    out.append({"msg_id": str(uuid.uuid4()), "type": "ground_truth", "vehicle_id": v.id,
+                                "ts": int(now * 1000), "lat": round(v.lat, 7), "lon": round(v.lon, 7),
+                                "spoofing": bool(v.event and v.event["category"] == "attack"),
+                                "trip": {k: t[k] for k in ("route", "start_pct", "end_pct", "spoof_pct", "kind")},
+                                "arrived": t["arrived"]})
+            out.extend(self.outbox)
+            self.outbox = []
             due = [p for p in self.pending if p[0] <= now]
             self.pending = [p for p in self.pending if p[0] > now]
             for _, vid, ch in due:
@@ -765,7 +1160,8 @@ def challenge_consumer(conf, topic, group, fleet, stop):
 
 # Commands accepted from CONTROL_TOPIC. quit/exit/help are deliberately absent: a Kafka message
 # must never be able to stop the fleet.
-CONTROL_ALLOWED = {"list", "attack", "regional", "fault", "dq", "clear", "challenge", "auto", "pair", "jam"}
+CONTROL_ALLOWED = {"list", "attack", "regional", "fault", "dq", "clear", "challenge", "auto", "pair", "jam",
+                   "tamper", "audit", "trip", "sattack"}
 CONTROL_MAX_LEN = 200
 
 
@@ -835,6 +1231,13 @@ HELP = """commands:
   fault <VID> gps_dropout|frozen_gps|tyre_leak|fuel_leak
   pair <VID_A> <VID_B>               A: frozen GPS (broken receiver), B: freeze attack, same moment
   jam <VID> [radius_m]               jammer: every free car within radius loses GPS (default 2500)
+  fault <VID> wheel_sensor_dead|odometer_stuck|gyro_bias|tyre_sensor_stuck|fuel_sensor_stuck|rpm_stuck
+  tamper <VID> wheel|odo|rpm|fuel|tyres   change a signed reading after signing
+  sattack <VID> <kind> [rate]             forge readings AT THE SOURCE (valid signatures), e.g.
+                                          wheel_up, odo_rollback, fuel_slow, tyre_down, imu_yaw_fake,
+                                          rpm_zero_moving, cell_forge, gps_replay, coordinated[_full]
+  audit <VID>                        ask the detector for a trip audit of this car
+  trip <route> <start%> <end%> <spoof%> <attack|none>   judge car V25 drives a planned trip
   dq <VID> [missing_fields|bad_values|bad_types|duplicate]
   clear <VID>|all
   challenge <VID> wheel_speed,odometer,tower_neighbors,imu_burst,fuel,tyres   (local test)
@@ -866,6 +1269,13 @@ def handle_command(fleet, line, stop):
                 return "\n".join(fleet.clear(v) for v in fleet.vehicles.values() if v.event) or "nothing active"
             v = fleet.vehicles.get(args[0].upper())
             return fleet.clear(v) if v else f"unknown vehicle {args[0]}"
+        if cmd == "trip":
+            if len(args) < 5:
+                return "usage: trip <route> <start%> <end%> <spoof%> <attack|none>"
+            try:
+                return fleet.start_trip(args[0].upper(), args[1], args[2], args[3], args[4].lower(), now)
+            except ValueError:
+                return "usage: trip <route> <start%> <end%> <spoof%> <attack|none>"
         if not args:
             return "missing vehicle id - type 'help'"
         v = fleet.vehicles.get(args[0].upper())
@@ -878,6 +1288,19 @@ def handle_command(fleet, line, stop):
                 return "usage: pair <VID_A> <VID_B>"
             w = fleet.vehicles.get(args[1].upper())
             return fleet.start_pair(v, w, now) if w else f"unknown vehicle {args[1]}"
+        if cmd == "tamper":
+            sensor = args[1].lower() if len(args) > 1 else "fuel"
+            return fleet.start_tamper(v, sensor, now)
+        if cmd == "audit":
+            return fleet.request_audit(v, now)
+        if cmd == "sattack":
+            if len(args) < 2:
+                return f"usage: sattack <VID> <{'|'.join(SENSOR_ATTACKS)}> [rate m/s]"
+            try:
+                rate = float(args[2]) if len(args) > 2 else None
+            except ValueError:
+                return "rate must be a number"
+            return fleet.start_sensor_attack(v, args[1].lower(), now, rate=rate)
         if cmd == "jam":
             radius = float(args[1]) if len(args) > 1 else 2500.0
             return fleet.start_jam(v, max(100.0, min(radius, 10000.0)), now)

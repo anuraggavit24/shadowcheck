@@ -1,0 +1,20 @@
+{
+ "mode": "clean",
+ "vehicle_hours": 0.016,
+ "false_alarm_episodes": {},
+ "per_vehicle_hour": 0.0,
+ "signals": {},
+ "vehicles": [
+  {
+   "file": "comma_example.jsonl",
+   "vehicle": "C2K_b0c9d2_0",
+   "hours": 0.016,
+   "episodes": [],
+   "detector_errors": 0,
+   "invalid": 0
+  }
+ ],
+ "files": [
+  "comma_example.jsonl"
+ ]
+}

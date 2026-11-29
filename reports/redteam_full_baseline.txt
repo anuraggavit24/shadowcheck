@@ -1,0 +1,63 @@
+red-team matrix: 59 scenarios x seeds [3, 5], 420 s attacks, signatures+challenges+audits+maintenance ON; wall 446 s
+
+scenario                                  caught  attack  fault ticket    TTD  m@catch worst miss m  false cars
+---------------------------------------------------------------------------------------------------------------
+teleport (jump)                           12/12       12      0      0     3s     4837            -     0/36   
+fast drift                                12/12       12      0      0     8s        8            -     0/36   
+freeze                                    12/12       12      0      0     5s       60            -     0/36   
+timestamp skew                            12/12       12      0      0     3s        -            -     0/36   
+road-following 0.3 m/s                    11/12       10      1      0   144s       45          129     0/36   
+road-following 1.0 m/s                    12/12       11      3      0    72s       78            -     0/36   
+lateral 0.3 m/s                           12/12       11      1      0   144s       43            -     0/36   
+lateral 1.0 m/s                           12/12       11      2      0    54s       53            -     0/36   
+periodic hops                             11/12       11      1      0    55s       65          756     0/36   
+GPS replay (120 s old)                    12/12       12      5      0    11s     1128            -     0/36   
+GPS speed field x1.6                      12/12        0     12      0     5s        -            -     0/36   
+GPS heading +90 deg                       12/12        0     12      0    34s        -            -     0/36   
+GPS altitude +250 m                        0/12        0      0      0      -        -            -     0/36   
+C/N0 forged (strong, uniform)             12/12       12      0      0     8s        -            -     0/36   
+satellite count forged                     0/12        0      0      0      -        -            -     0/36   
+drift masked as urban canyon              10/12        8      3      0   272s      137          212     0/36   
+jamming (regional)                         4/4         0      4      0     3s        -            -     0/44   
+regional spoof (many cars)                 4/4         4      1      0     4s     1477            -     0/44   
+lateral 0.5 + urban multipath             12/12       10      2      0    88s       47            -     0/36   
+lateral 0.5 + 60 s network outage         12/12       11      1      0    85s       47            -     0/36   
+lateral 0.5 + detector restart            12/12       11      3      0    85s       47            -     0/36   
+wheel frozen                              11/12        0     11      0    44s        -            -     0/36   
+wheel x1.25                               12/12        0     12      0    23s        -            -     0/36   
+wheel x0.75                               12/12        0     12      0     5s        -            -     0/36   
+wheel random                              12/12        0     12      0     6s        -            -     0/36   
+wheel replay                              12/12        0     12      0    26s        -            -     0/36   
+wheel slow bias                           12/12        0     12      0   134s        -            -     0/36   
+odometer frozen                           12/12        0     12      0    10s        -            -     0/36   
+odometer x1.5                             12/12        0     12      0    17s        -            -     0/36   
+odometer x0.6                             12/12        0     12      0    19s        -            -     0/36   
+odometer rollback 5 km                     0/12        0      0      0      -        -            -     0/36   
+odometer replay                           12/12        0     12      0    67s        -            -     0/36   
+fuel frozen                               12/12        0     12      0   328s        -            -     0/36   
+fuel +8 L                                 10/12        0     10      0   209s        -            -     0/36   
+fuel -8 L                                 12/12        0     12      0     6s        -            -     0/36   
+fuel replay                                0/12        0      0      0      -        -            -     0/36   
+fuel slowly rising                         7/12        0      7      0   308s        -            -     0/36   
+tyre frozen                               12/12        0     12      0    21s        -            -     0/36   
+tyre +6 psi                                0/12        0      0      0      -        -            -     0/36   
+tyre -7 psi                               12/12        0     12      0     5s        -            -     0/36   
+all tyres -6 psi                          12/12        0     12      0     5s        -            -     0/36   
+tyre slow fake leak                       12/12        0     12      0   107s        -            -     0/36   
+IMU fake yaw                              12/12        0     12      0    17s        -            -     0/36   
+IMU frozen                                12/12        0     12      0    22s        -            -     0/36   
+IMU replay                                12/12        0     12      0    34s        -            -     0/36   
+IMU fake acceleration                      0/12        0      0      0      -        -            -     0/36   
+RPM random                                12/12        0     12      0   143s        -            -     0/36   
+RPM frozen                                12/12        0     12      0    11s        -            -     0/36   
+RPM 0 while moving                        12/12        0     12      0    11s        -            -     0/36   
+ignition off while moving                 12/12        0     12      0    11s        -            -     0/36   
+serving cell forged                       12/12        0     12      0     3s        -            -     0/36   
+RSSI +15 dB                                0/12        0      0      0      -        -            -     0/36   
+cell report replay                         5/12        0      5      0    87s        -            -     0/36   
+tamper fuel (post-sign)                   12/12       12      0      0     1s        -            -     0/36   
+tamper wheel (post-sign)                  12/12       12      0      0     1s        -            -     0/36   
+tamper odometer (post-sign)               12/12       12      0      0     1s        -            -     0/36   
+GPS+wheel+odo+IMU coordinated 0.5         12/12        8      4      0    73s       35            -     0/36   
+coordinated + forged cells (TCU owned)    12/12        1     11      0    76s       38            -     0/36   
+coordinated 0.5 + detector restart        11/12        6      5      0    59s       30          213     0/36   

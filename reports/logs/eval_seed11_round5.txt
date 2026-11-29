@@ -1,0 +1,24 @@
+world: real/fixture roads, roads=True, terrain=True
+
+simulated 2310 s, 24 vehicles, 53 injected events, 56071 telemetry msgs
+
+event kind        detected    rate  median TTD
+bad_types           6/6       100%          1s
+bad_values          5/5       100%          1s
+clock               2/2       100%          3s
+drift               2/2       100%          8s
+duplicate           6/6       100%          2s
+freeze              3/3       100%          8s
+frozen_gps          4/4       100%          5s
+fuel_leak           4/4       100%         41s
+gps_dropout         4/4       100%         10s
+jump                3/3       100%          3s
+missing_fields      4/4       100%          2s
+regional            8/8       100%          4s
+tyre_leak           2/2       100%         61s
+TOTAL              53/53      100%
+
+alert episodes by label (false = outside any matching injected event):
+  data_quality       total=21   false=0    []
+  sensor_fault       total=14   false=0    []
+  suspected_attack   total=18   false=0    []

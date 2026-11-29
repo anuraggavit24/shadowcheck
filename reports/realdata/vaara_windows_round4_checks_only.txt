@@ -1,0 +1,42 @@
+
+VAARA_d1t1m1a (strip_v_d1_t1_m1a.jsonl): 2 attack windows, 0.77 h outside windows
+  jamming   1.10.6    957 s  missed                                            
+  jamming   1.10.6    982 s  missed                                            
+  outside windows: 3 alert episode(s): sensor_fault[gps_dropout]; sensor_fault[gps_dropout]; sensor_fault[gps_dropout]
+
+VAARA_d1t1m2 (strip_v_d1_t1_m2.jsonl): 1 attack windows, 1.87 h outside windows
+  jamming   1.10.3    154 s  missed                                            
+  outside windows: 2 alert episode(s): sensor_fault[gps_dropout]; sensor_fault[gps_dropout]
+
+VAARA_d1t2m1 (strip_v_d1_t2_m1.jsonl): 2 attack windows, 0.05 h outside windows
+  jamming   1.10.3    346 s  missed                                            
+  jamming   1.10.4    854 s  missed                                            
+
+VAARA_d2m1 (strip_v_d2_m1.jsonl): 4 attack windows, 2.02 h outside windows
+  spoofing  2.6.1     654 s  missed                                            
+  spoofing  2.6.2    1338 s  missed                                            
+  spoofing  2.6.3    1002 s  missed                                            
+  spoofing  2.6.1    1260 s  missed                                            
+  outside windows: 4 alert episode(s): sensor_fault[gps_dropout]; sensor_fault[gps_dropout]; sensor_fault[gps_dropout]; sensor_fault[gps_dropout]
+
+VAARA_d2m2 (strip_v_d2_m2.jsonl): 4 attack windows, 2.04 h outside windows
+  spoofing  2.6.1     654 s  missed                                            
+  spoofing  2.6.2    1338 s  DETECTED   61.1 s  sensor_fault,suspected_attack  gnss_anomaly, gps_dropout
+  spoofing  2.6.3    1002 s  DETECTED    0.0 s  sensor_fault                   gps_dropout
+  spoofing  2.6.1    1260 s  DETECTED   36.5 s  sensor_fault                   gps_dropout
+  outside windows: 1 alert episode(s): suspected_attack[gnss_anomaly]
+
+VAARA_d3m1 (strip_v_d3_m1.jsonl): 2 attack windows, 3.20 h outside windows
+  spoofing  2.4.12    905 s  missed                                            
+  spoofing  2.4.13    913 s  DETECTED   34.5 s  sensor_fault                   gps_dropout
+  outside windows: 6 alert episode(s): sensor_fault[gps_dropout]; sensor_fault[gps_dropout]; sensor_fault[gps_dropout]; sensor_fault[gps_dropout]; sensor_fault[gps_dropout]; data_quality[gps_speed_invalid]
+
+VAARA_d3m2 (strip_v_d3_m2.jsonl): 2 attack windows, 3.25 h outside windows
+  spoofing  2.4.12    905 s  DETECTED   69.0 s  sensor_fault,suspected_attack  gnss_anomaly, gps_dropout
+  spoofing  2.4.13    913 s  DETECTED  684.6 s  sensor_fault                   gps_dropout
+  outside windows: 11 alert episode(s): sensor_fault[gps_dropout]; suspected_attack[gnss_anomaly]; suspected_attack[gnss_anomaly]; sensor_fault[gps_dropout]; sensor_fault[gps_dropout]; suspected_attack[gnss_anomaly]
+
+TOTAL by attack kind:
+  jamming   windows 5: detected 0, as suspected_attack 0
+  spoofing  windows 12: detected 6, as suspected_attack 2
+  alert episodes outside the logged windows: 27 in 13.19 h (signals: {'gps_dropout': 22, 'gnss_anomaly': 4, 'gps_speed_invalid': 1})

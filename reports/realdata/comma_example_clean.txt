@@ -1,0 +1,6 @@
+
+CLEAN replay: 1 vehicle(s), 0.02 vehicle-hours of real driving
+  false alarm episodes: none  (0.00 per vehicle-hour)
+  C2K_b0c9d2_0             0.02 h  episodes=0  invalid msgs=0  errors=0
+
+report -> reports/realdata/comma_example_clean.json

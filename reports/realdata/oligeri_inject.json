@@ -1,0 +1,1265 @@
+{
+ "mode": "inject",
+ "attack_s": 300.0,
+ "drift_rate_ms": 1.0,
+ "summary": {
+  "jump": {
+   "trials": 26,
+   "detected": 0,
+   "attack_label": 0,
+   "median_latency_s": null,
+   "signals": {}
+  },
+  "drift": {
+   "trials": 26,
+   "detected": 0,
+   "attack_label": 0,
+   "median_latency_s": null,
+   "signals": {}
+  },
+  "freeze": {
+   "trials": 26,
+   "detected": 2,
+   "attack_label": 0,
+   "median_latency_s": 297.2,
+   "signals": {
+    "network_position_mismatch": 2
+   }
+  },
+  "bigjump": {
+   "trials": 26,
+   "detected": 15,
+   "attack_label": 0,
+   "median_latency_s": 14.2,
+   "signals": {
+    "network_position_mismatch": 15
+   }
+  }
+ },
+ "false_alarms_before_attack": {},
+ "trials": {
+  "jump": [
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace1",
+    "t0": 1561279736643,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_ceid_hbku",
+    "t0": 1561440003148,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace1",
+    "t0": 1561279319898,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_home_ceid",
+    "t0": 1561434773074,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_duhail_8",
+    "t0": 1560461761459,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_ceid_hbku",
+    "t0": 1561441050050,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_home_ceid",
+    "t0": 1561435464811,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_ceid_hbku",
+    "t0": 1561440703473,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_home_ceid",
+    "t0": 1561434783671,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_home_duhail",
+    "t0": 1560459486912,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace5",
+    "t0": 1561288346460,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_hbkuhome",
+    "t0": 1543524836628,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_home_ceid",
+    "t0": 1561435163652,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_duhail_8",
+    "t0": 1560462159159,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace3",
+    "t0": 1561282925141,
+    "dur_s": 112,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace1",
+    "t0": 1561279186127,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace1",
+    "t0": 1561278996822,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace7",
+    "t0": 1561293239923,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_home_duhail",
+    "t0": 1560459571346,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace7",
+    "t0": 1561293089340,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_duhail_8",
+    "t0": 1560461610838,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace8",
+    "t0": 1561294284900,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace2",
+    "t0": 1561280458512,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace8",
+    "t0": 1561294513483,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace1",
+    "t0": 1561279042889,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace3",
+    "t0": 1561282925141,
+    "dur_s": 112,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   }
+  ],
+  "drift": [
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_duhail_8",
+    "t0": 1560462626406,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace6",
+    "t0": 1561291746886,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_home_duhail",
+    "t0": 1560459668419,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace3",
+    "t0": 1561282925141,
+    "dur_s": 112,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace6",
+    "t0": 1561291912570,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace1",
+    "t0": 1561278846462,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_ceid_hbku",
+    "t0": 1561440205435,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace7",
+    "t0": 1561292997797,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace3",
+    "t0": 1561282925141,
+    "dur_s": 112,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace4",
+    "t0": 1561286342130,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace2",
+    "t0": 1561281908957,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace2",
+    "t0": 1561282124354,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace2",
+    "t0": 1561282073819,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_hbkuhome",
+    "t0": 1543524861287,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_ceid_hbku",
+    "t0": 1561440575610,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_home_duhail",
+    "t0": 1560459377678,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace4",
+    "t0": 1561286463956,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_hbkuhome",
+    "t0": 1543525136897,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace5",
+    "t0": 1561288861376,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace3",
+    "t0": 1561282925141,
+    "dur_s": 112,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace6",
+    "t0": 1561292177463,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace2",
+    "t0": 1561281082658,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace2",
+    "t0": 1561280499031,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_home_ceid",
+    "t0": 1561435243225,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace5",
+    "t0": 1561287966153,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_hbkuhome",
+    "t0": 1543525058244,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   }
+  ],
+  "freeze": [
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace5",
+    "t0": 1561287925917,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace5",
+    "t0": 1561288447140,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace1",
+    "t0": 1561279342147,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_duhail_8",
+    "t0": 1560462508776,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace3",
+    "t0": 1561282925141,
+    "dur_s": 112,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_hbkuhome",
+    "t0": 1543524836184,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_home_duhail",
+    "t0": 1560459534268,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace4",
+    "t0": 1561286002638,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace4",
+    "t0": 1561286453960,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_ceid_hbku",
+    "t0": 1561440954702,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace6",
+    "t0": 1561292215917,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_home_duhail",
+    "t0": 1560459565933,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace1",
+    "t0": 1561279535817,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace8",
+    "t0": 1561294454884,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace5",
+    "t0": 1561289094020,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_home_ceid",
+    "t0": 1561435669432,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace7",
+    "t0": 1561293250612,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace3",
+    "t0": 1561282925141,
+    "dur_s": 112,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_ceid_hbku",
+    "t0": 1561440999068,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_home_ceid",
+    "t0": 1561435536997,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace3",
+    "t0": 1561282925141,
+    "dur_s": 112,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace1",
+    "t0": 1561279744788,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_home_ceid",
+    "t0": 1561434848485,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace1",
+    "t0": 1561278887928,
+    "dur_s": 300,
+    "detected": true,
+    "latency_s": 191.9,
+    "labels": [
+     "sensor_fault"
+    ],
+    "offset_m_at_detection": null,
+    "signals": {
+     "network_position_mismatch": 10
+    }
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace5",
+    "t0": 1561289137005,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace6",
+    "t0": 1561291910808,
+    "dur_s": 300,
+    "detected": true,
+    "latency_s": 297.2,
+    "labels": [
+     "sensor_fault"
+    ],
+    "offset_m_at_detection": null,
+    "signals": {
+     "network_position_mismatch": 4
+    }
+   }
+  ],
+  "bigjump": [
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace6",
+    "t0": 1561291779143,
+    "dur_s": 300,
+    "detected": true,
+    "latency_s": 14.0,
+    "labels": [
+     "sensor_fault"
+    ],
+    "offset_m_at_detection": 50000,
+    "signals": {
+     "network_position_mismatch": 21
+    }
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace7",
+    "t0": 1561293226416,
+    "dur_s": 300,
+    "detected": true,
+    "latency_s": 10.3,
+    "labels": [
+     "sensor_fault"
+    ],
+    "offset_m_at_detection": 50000,
+    "signals": {
+     "network_position_mismatch": 21
+    }
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_hbkuhome",
+    "t0": 1543525005752,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_duhail_8",
+    "t0": 1560462449664,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace2",
+    "t0": 1561281204072,
+    "dur_s": 300,
+    "detected": true,
+    "latency_s": 18.2,
+    "labels": [
+     "sensor_fault"
+    ],
+    "offset_m_at_detection": 50000,
+    "signals": {
+     "network_position_mismatch": 20
+    }
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_duhail_8",
+    "t0": 1560462356261,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_hbkuhome",
+    "t0": 1543524798032,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace3",
+    "t0": 1561282925141,
+    "dur_s": 112,
+    "detected": true,
+    "latency_s": 14.2,
+    "labels": [
+     "sensor_fault"
+    ],
+    "offset_m_at_detection": 50000,
+    "signals": {
+     "network_position_mismatch": 10
+    }
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace5",
+    "t0": 1561289344869,
+    "dur_s": 300,
+    "detected": true,
+    "latency_s": 22.3,
+    "labels": [
+     "sensor_fault"
+    ],
+    "offset_m_at_detection": 50000,
+    "signals": {
+     "network_position_mismatch": 18
+    }
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace1",
+    "t0": 1561278832608,
+    "dur_s": 300,
+    "detected": true,
+    "latency_s": 10.5,
+    "labels": [
+     "sensor_fault"
+    ],
+    "offset_m_at_detection": 50000,
+    "signals": {
+     "network_position_mismatch": 21
+    }
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_ceid_hbku",
+    "t0": 1561439922393,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace6",
+    "t0": 1561291769078,
+    "dur_s": 300,
+    "detected": true,
+    "latency_s": 17.0,
+    "labels": [
+     "sensor_fault"
+    ],
+    "offset_m_at_detection": 50000,
+    "signals": {
+     "network_position_mismatch": 22
+    }
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_hbkuhome",
+    "t0": 1543525005693,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_home_ceid",
+    "t0": 1561434761992,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace4",
+    "t0": 1561286292421,
+    "dur_s": 300,
+    "detected": true,
+    "latency_s": 12.7,
+    "labels": [
+     "sensor_fault"
+    ],
+    "offset_m_at_detection": 50000,
+    "signals": {
+     "network_position_mismatch": 21
+    }
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_home_duhail",
+    "t0": 1560459586597,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_ceid_hbku",
+    "t0": 1561441165457,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace3",
+    "t0": 1561282925141,
+    "dur_s": 112,
+    "detected": true,
+    "latency_s": 14.2,
+    "labels": [
+     "sensor_fault"
+    ],
+    "offset_m_at_detection": 50000,
+    "signals": {
+     "network_position_mismatch": 10
+    }
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace4",
+    "t0": 1561286532423,
+    "dur_s": 300,
+    "detected": true,
+    "latency_s": 14.2,
+    "labels": [
+     "sensor_fault"
+    ],
+    "offset_m_at_detection": 50000,
+    "signals": {
+     "network_position_mismatch": 21
+    }
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace4",
+    "t0": 1561286146124,
+    "dur_s": 300,
+    "detected": true,
+    "latency_s": 9.9,
+    "labels": [
+     "sensor_fault"
+    ],
+    "offset_m_at_detection": 50000,
+    "signals": {
+     "network_position_mismatch": 22
+    }
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace4",
+    "t0": 1561285996786,
+    "dur_s": 300,
+    "detected": true,
+    "latency_s": 12.2,
+    "labels": [
+     "sensor_fault"
+    ],
+    "offset_m_at_detection": 50000,
+    "signals": {
+     "network_position_mismatch": 23
+    }
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_hbkuhome",
+    "t0": 1543525095014,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_hbkuhome",
+    "t0": 1543524872046,
+    "dur_s": 300,
+    "detected": false,
+    "latency_s": null,
+    "labels": [],
+    "offset_m_at_detection": null,
+    "signals": {}
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace7",
+    "t0": 1561292939893,
+    "dur_s": 300,
+    "detected": true,
+    "latency_s": 9.4,
+    "labels": [
+     "sensor_fault"
+    ],
+    "offset_m_at_detection": 50000,
+    "signals": {
+     "network_position_mismatch": 23
+    }
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace6",
+    "t0": 1561292013237,
+    "dur_s": 300,
+    "detected": true,
+    "latency_s": 17.8,
+    "labels": [
+     "sensor_fault"
+    ],
+    "offset_m_at_detection": 50000,
+    "signals": {
+     "network_position_mismatch": 20
+    }
+   },
+   {
+    "file": "oligeri.jsonl",
+    "vehicle": "OLIG_trace8",
+    "t0": 1561294744600,
+    "dur_s": 300,
+    "detected": true,
+    "latency_s": 21.7,
+    "labels": [
+     "sensor_fault"
+    ],
+    "offset_m_at_detection": 50000,
+    "signals": {
+     "network_position_mismatch": 19
+    }
+   }
+  ]
+ },
+ "files": [
+  "oligeri.jsonl"
+ ]
+}
