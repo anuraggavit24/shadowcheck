@@ -150,7 +150,7 @@ Open the dashboard, scan the QR code (or open `/console`). No PIN. Everything is
 | Jam every car near it | one **suspected jamming** incident instead of several "broken GPS" jobs |
 | **Same symptom, two causes** | two cars freeze at the same moment: the broken receiver goes to Maintenance, the spoofed one to Security |
 | GPS antenna / receiver / tyre / fuel / wheel / odometer / gyro / RPM | Maintenance with a repair ticket, never Security |
-| **Plan a trip** (route, start, end, spoof point, attack) | car V25 drives it; the dashboard draws the simulator's true track as a dashed white line, labelled (the detector never sees it) |
+| **Plan a trip** (route, start, end, spoof point, attack) | car V25 drives it; the dashboard draws the simulator's true track as a dashed black line, labelled (the detector never sees it) |
 | **Attack the car's own sensors** | forged at the source (valid signatures): caught by physics or flagged as a broken sensor; "after signing" is caught in 1 s |
 | Audit this car now | a trip audit card in the car's detail panel, with handover spots and three-tower fixes on the map |
 
@@ -214,7 +214,7 @@ Adapters live in `tools/realdata/`, the replay script is `tools/replay_real.py`,
 |---|---|---|
 | [VAARA](https://github.com/UniVaasaDigiEco/VAARA) (Jammertest 2024, Norway) | **real over-the-air** jamming and spoofing; 7 phone recordings, 13.2 h outside test windows | jamming windows **4/5** detected (all as attack); spoofing windows **10/12** (6 as attack, 4 as sensor fault). Round 4 checks alone: 0/5 and 6/12. 7 security alerts outside logged windows (3 within 8 min of a window) |
 | [Oligeri et al.](https://github.com/cri-lab-hbku/gps-spoofing-detection-cellular) (Doha) | clean driving, GPS + cells only, 5.5 h | **0 false alarms**; injected 50 km jump 15/26; **1 km jump and drift 0/26** (no wheels/IMU/signal data: only gross jumps are visible) |
-| [comma2k19](https://github.com/commaai/comma2k19) | clean highway with CAN wheel speeds + IMU | pipeline verified on the 1-min sample (0 alerts). **No false-alarm or injection numbers yet**: needs a downloaded chunk |
+| [comma2k19](https://github.com/commaai/comma2k19) | clean highway with CAN wheel speeds + IMU | 1-min sample: 0 alerts. Two full chunks (about 6.7 vehicle-hours, replayed with real wheel speeds and IMU): about **9 to 10 false `sensor_fault` episodes per vehicle-hour**, almost all dead-reckoning heading drift. See Limits |
 
 The real-data thresholds were tuned on these same recordings (documented in the report). Treat them as a first
 calibration, not a held-out result.
@@ -222,8 +222,9 @@ calibration, not a held-out result.
 ## Limits (read this)
 
 - **Mostly simulated data.** Our simulator generates both the attacks and the normal noise. The real-data runs
-  (Round 5) cover phones without wheels (VAARA, Oligeri) and a 1-minute comma2k19 sample. The physics checks
-  that need wheels (dead reckoning, speed, stop creep) are **still unmeasured on real driving at scale**.
+  (Round 5) cover phones without wheels (VAARA, Oligeri) and two comma2k19 chunks (about 6.7 vehicle-hours with wheels and IMU). On those
+  chunks the wheel-based dead-reckoning check false-alarms about 9 to 10 times per vehicle-hour (see below), so the physics checks
+  that need wheels are **only measured on real driving at small scale, and need tuning**.
 - **Real-data methods are coarse where the data is coarse.** The network position is km-accurate at best (Bleik:
   1.3 km median error, 36 km outliers), so it only catches gross jumps. AGC and constellation checks need a
   receiver that reports them; phones without AGC were labelled "sensor fault" more often.
@@ -321,7 +322,7 @@ apps), `quarantine` (raw telemetry from suspect cars).
 ## Credits and licences
 
 - Map data © OpenStreetMap contributors (ODbL). Routes: OSRM. Elevation: Copernicus DEM via Open-Meteo.
-- Map tiles © CARTO. Map library: Leaflet 1.9.4 (BSD-2-Clause). QR codes: qrcode-generator (MIT).
+- Map tiles © OpenStreetMap contributors. Map library: Leaflet 1.9.4 (BSD-2-Clause). QR codes: qrcode-generator (MIT).
   Both bundled in `dashboard/static/vendor/`.
 - Ideas we build on: Oligeri et al. 2022 (cellular data to detect GPS spoofing on cars);
   Crowd-GPS-Sec (IEEE S&P 2018) and Tippenhauer et al. (one spoofer, many receivers); Narain et al.
