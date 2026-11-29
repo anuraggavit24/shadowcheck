@@ -36,7 +36,6 @@
 
   <section>
     <div class="row">
-      <div><label for="pin">PIN</label><input id="pin" type="password" inputmode="numeric" autocomplete="off" placeholder="from the presenter"></div>
       <div><label for="car">Car</label><select id="car"></select></div>
     </div>
     <div id="result" style="margin-top:10px"></div>
@@ -141,19 +140,15 @@
   }
   document.getElementById("car").value = "V07";
   document.getElementById("car2").value = "V12";
-  const pin = document.getElementById("pin");
-  try { pin.value = sessionStorage.getItem("sc_pin") || ""; } catch (e) { /* storage unavailable */ }
   const result = document.getElementById("result");
   const say = (text, ok) => { result.textContent = text; result.className = ok ? "ok" : "err"; };
 
   async function send(command) {
-    if (!pin.value) { say("Enter the PIN first.", false); pin.focus(); return; }
-    try { sessionStorage.setItem("sc_pin", pin.value); } catch (e) { /* storage unavailable */ }
     document.querySelectorAll("button").forEach((x) => { x.disabled = true; });
     say(`Sending: ${command}…`, true);
     try {
       const r = await fetch("api/command", { method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ pin: pin.value, command }) });
+        body: JSON.stringify({ command }) });
       const data = await r.json().catch(() => ({}));
       // only "published" means the simulator will actually get it
       if (data.published) say(`Delivered: ${data.command}. Watch the dashboard.`, true);

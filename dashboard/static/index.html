@@ -3,84 +3,103 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<style>html{background:#ece6d6}</style>
 <title>ShadowCheck: live fleet security</title>
 <link rel="stylesheet" href="static/vendor/leaflet/leaflet.css">
 <style>
+  @font-face { font-family: "Fraunces"; font-weight: 400; src: url("static/vendor/fonts/fraunces-latin-400-normal.woff2") format("woff2"); font-display: swap; }
+  @font-face { font-family: "Fraunces"; font-weight: 600; src: url("static/vendor/fonts/fraunces-latin-600-normal.woff2") format("woff2"); font-display: swap; }
+  @font-face { font-family: "Plex Condensed"; font-weight: 400; src: url("static/vendor/fonts/ibm-plex-sans-condensed-latin-400-normal.woff2") format("woff2"); font-display: swap; }
+  @font-face { font-family: "Plex Condensed"; font-weight: 600; src: url("static/vendor/fonts/ibm-plex-sans-condensed-latin-600-normal.woff2") format("woff2"); font-display: swap; }
+  @font-face { font-family: "Plex Mono"; font-weight: 400; src: url("static/vendor/fonts/ibm-plex-mono-latin-400-normal.woff2") format("woff2"); font-display: swap; }
   :root {
-    --bg: #0f1216; --panel: #171b21; --panel-2: #1d222a; --line: #2a313b; --text: #e6e9ee; --muted: #9aa4b2;
-    --ok: #3fb950; --degraded: #8b949e; --fault: #d29922; --attack: #f85149; --dq: #58a6ff; --jam: #bc8cff; --accent: #58a6ff;
+    /* two colours: paper and ink. Vermilion is reserved for attacks, so when it appears it means something. */
+    --bg: #ece6d6; --panel: transparent; --panel-2: #e3dcc9; --line: #cfc7b0; --text: #17150f; --muted: #6b6656;
+    --ok: #2e6b4a; --degraded: #7a7566; --fault: #a8741a; --attack: #c8321c; --dq: #4a6274; --jam: #1f6f78; --accent: #17150f;
+    --serif: "Fraunces", Georgia, serif; --cond: "Plex Condensed", "Arial Narrow", sans-serif; --mono: "Plex Mono", Consolas, monospace;
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
-    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-  header { display: flex; align-items: center; gap: 16px; padding: 10px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
-  header h1 { font-size: 17px; font-weight: 600; margin: 0; letter-spacing: .2px; }
-  header .sub { color: var(--muted); font-size: 13px; }
-  .conn { margin-left: auto; display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
+    font: 14.5px/1.5 var(--cond); }
+  body { display: flex; flex-direction: column; }
+  header { display: grid; grid-template-columns: minmax(260px, auto) 1fr auto; align-items: end; gap: 12px 36px; padding: 16px 28px 14px; border-top: 6px solid var(--text); border-bottom: 1px solid var(--text); }
+  .titleblock { display: flex; flex-direction: column; }
+  header h1 { font: 600 44px/1 var(--serif); margin: 0; letter-spacing: -1px; }
+  header .sub { font: italic 400 14px var(--serif); color: var(--muted); margin-top: 6px; }
+  .conn { display: flex; align-items: center; gap: 8px; color: var(--muted); font: 400 12px var(--mono); text-transform: uppercase; letter-spacing: .5px; padding-bottom: 4px; }
   .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--degraded); display: inline-block; }
-  .counters { display: flex; gap: 8px; flex-wrap: wrap; }
-  .counter { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; font-size: 13px; color: var(--muted); }
-  .counter b { font-size: 16px; margin-left: 4px; }
-  .counter.attack b { color: var(--attack); } .counter.fault b { color: var(--fault); } .counter.degraded b { color: var(--degraded); }
-  .counter.inc b { color: var(--jam); }
-  .banner { display: none; padding: 6px 16px; font-size: 13px; }
-  .banner.demo { background: #3b2e0a; color: #f2cc60; } .banner.stale { background: #3a1416; color: #ffb4ae; }
-  main { display: grid; grid-template-columns: minmax(0, 2fr) minmax(340px, 1fr); height: calc(100% - 56px); }
-  #map { height: 100%; min-height: 420px; background: #0b0e12; }
-  aside { overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 12px; border-left: 1px solid var(--line); }
-  section.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
-  section.panel h2 { font-size: 14px; font-weight: 600; margin: 0 0 8px; display: flex; align-items: center; gap: 8px; }
-  section.panel h2 .n { margin-left: auto; color: var(--muted); font-weight: 400; font-size: 12px; }
-  .security { border-color: #5c2124; } .security h2 { color: var(--attack); }
-  .maintenance { border-color: #5a4512; } .maintenance h2 { color: var(--fault); }
-  .incidents { border-color: #3d2f5c; } .incidents h2 { color: var(--jam); }
-  .empty { color: var(--muted); font-size: 13px; }
-  .alert { background: var(--panel-2); border-radius: 8px; padding: 8px 10px; margin-top: 8px; cursor: pointer; border: 1px solid transparent; }
-  .alert:hover { border-color: var(--line); }
-  .alert .top { display: flex; justify-content: space-between; gap: 8px; }
-  .alert .car { font-weight: 600; } .alert .meta { color: var(--muted); font-size: 12px; }
-  .bar { height: 5px; background: #2a313b; border-radius: 3px; margin: 6px 0; overflow: hidden; }
-  .bar > i { display: block; height: 100%; border-radius: 3px; }
-  .reasons { color: var(--muted); font-size: 12.5px; }
-  .tag { font-size: 11px; padding: 1px 6px; border-radius: 4px; background: #2a313b; color: var(--muted); }
-  .chip { font-size: 11px; padding: 1px 6px; border-radius: 4px; margin-left: 4px; }
-  .chip.verifying { background: #1f3350; color: #9ecbff; } .chip.failed { background: #4a1a1c; color: #ffb4ae; }
-  .chip.passed { background: #17361f; color: #9be9a8; } .chip.other { background: #2a313b; color: var(--muted); }
-  .note { font-size: 12px; color: #d2a8ff; margin-top: 4px; }
+  .counters { display: flex; justify-content: flex-end; }
+  .counter { display: flex; flex-direction: column-reverse; padding: 0 22px; border-left: 1px solid var(--line); font: 600 11px var(--cond); text-transform: uppercase; letter-spacing: 1.2px; color: var(--muted); min-width: 104px; }
+  .counter:first-child { border-left: 0; }
+  .counter b { font: 400 54px/1 var(--serif); letter-spacing: -2px; color: var(--text); text-transform: none; margin-bottom: 4px; font-variant-numeric: lining-nums; }
+  .counter.attack { color: var(--attack); } .counter.fault { color: var(--fault); } .counter.inc { color: var(--jam); }
+  .banner { display: none; padding: 7px 28px; font: 400 12.5px var(--mono); }
+  .banner.demo { background: var(--text); color: var(--bg); } .banner.stale { background: var(--attack); color: #fff; }
+  main { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(360px, 1fr); flex: 1; min-height: 0; }
+  #map { height: 100%; min-height: 420px; background-color: #e4ddc9;
+    background-image: linear-gradient(#d6cfb9 1px, transparent 1px), linear-gradient(90deg, #d6cfb9 1px, transparent 1px); background-size: 48px 48px; }
+  aside { overflow-y: auto; display: flex; flex-direction: column; padding: 0 28px 24px 24px; border-left: 1px solid var(--text); }
+  section.panel { padding: 16px 0 14px; border-bottom: 1px solid var(--line); }
+  section.panel h2 { font: 600 11.5px var(--cond); text-transform: uppercase; letter-spacing: 1.4px; margin: 0 0 10px; display: flex; align-items: baseline; gap: 8px; }
+  section.panel h2 .n { margin-left: auto; color: var(--muted); font: 400 12px var(--mono); text-transform: none; letter-spacing: 0; }
+  .security h2 { color: var(--attack); } .maintenance h2 { color: var(--fault); } .incidents h2 { color: var(--jam); }
+  .empty { color: var(--muted); font: italic 400 14px var(--serif); }
+  .alert { padding: 9px 0 9px 12px; margin-top: 6px; cursor: pointer; border-left: 3px solid var(--text); background: var(--panel-2); }
+  .security .alert { border-left-color: var(--attack); }
+  .alert:hover { background: #dcd4be; }
+  .alert .top { display: flex; justify-content: space-between; gap: 8px; padding-right: 10px; }
+  .alert .car { font: 600 15px var(--cond); } .alert .meta { color: var(--muted); font: 400 11.5px var(--mono); }
+  .alert > *:not(.top) { padding-right: 10px; }
+  .bar { height: 3px; background: var(--line); margin: 7px 0; }
+  .bar > i { display: block; height: 100%; }
+  .reasons { color: var(--muted); font-size: 13.5px; }
+  .tag { font: 600 10.5px var(--cond); text-transform: uppercase; letter-spacing: .8px; padding: 1px 6px; border: 1px solid currentColor; color: var(--muted); }
+  .chip { font: 600 10.5px var(--cond); text-transform: uppercase; letter-spacing: .8px; padding: 1px 6px; margin-left: 6px; border: 1px solid currentColor; }
+  .chip.verifying { color: var(--dq); } .chip.failed { color: var(--attack); } .chip.passed { color: var(--ok); } .chip.other { color: var(--muted); }
+  .note { font: italic 400 13px var(--serif); color: var(--jam); margin-top: 4px; }
   .caught { color: var(--ok); font-weight: 600; }
-  details { margin-top: 6px; font-size: 12.5px; color: var(--muted); }
-  details summary { cursor: pointer; color: var(--accent); }
-  details pre { white-space: pre-wrap; font: 12px/1.45 ui-monospace, Consolas, monospace; color: var(--text); background: #12161b; padding: 8px; border-radius: 6px; margin: 6px 0 0; }
-  .detail dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; font-size: 13px; }
-  .detail dt { color: var(--muted); } .detail dd { margin: 0; text-align: right; }
-  .howto ol { margin: 0; padding-left: 18px; color: var(--muted); font-size: 13px; }
-  .console-box { display: flex; gap: 12px; align-items: center; }
-  .console-box .qr { background: #fff; padding: 6px; border-radius: 6px; line-height: 0; }
+  details { margin-top: 6px; font-size: 13px; color: var(--muted); }
+  details summary { cursor: pointer; color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+  details pre { white-space: pre-wrap; font: 400 12px/1.5 var(--mono); color: var(--text); background: var(--bg); border: 1px solid var(--line); padding: 8px; margin: 6px 0 0; }
+  .detail dl { display: grid; grid-template-columns: auto 1fr; gap: 0 14px; margin: 0; font-size: 13.5px; }
+  .detail dt, .detail dd { padding: 4px 0; border-bottom: 1px dotted var(--line); }
+  .detail dt { color: var(--muted); } .detail dd { margin: 0; text-align: right; font: 400 13px var(--mono); }
+  .howto ol { margin: 0; padding-left: 20px; color: var(--muted); font-size: 13.5px; }
+  .howto li { margin-bottom: 4px; } .howto code { font: 400 12px var(--mono); color: var(--text); }
+  .console-box { display: flex; gap: 14px; align-items: center; }
+  .console-box .qr { background: #fff; padding: 6px; line-height: 0; border: 1px solid var(--text); }
   .console-box .qr svg { width: 112px; height: 112px; }
-  .console-box a { color: var(--accent); }
-  .legend { display: flex; flex-wrap: wrap; gap: 10px; font-size: 12px; color: var(--muted); }
-  .legend span::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; background: var(--c); }
-  .cleared { font-size: 12px; color: var(--muted); margin-top: 6px; }
-  .leaflet-container { font: inherit; }
-  #map.darken-tiles .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(0.85) contrast(0.9); }
-  .ticket { background: var(--panel-2); border-radius: 8px; padding: 8px 10px; margin-top: 8px; border-left: 3px solid var(--fault); }
+  .console-box a { color: var(--text); }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font: 400 12px var(--cond); color: var(--muted); }
+  .legend span::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; background: var(--c); }
+  .cleared { font: 400 11.5px var(--mono); color: var(--muted); margin-top: 8px; }
+  .leaflet-container { font: inherit; background: #e4ddc9; }
+  .leaflet-control-zoom { border: 1px solid var(--text) !important; border-radius: 0 !important; box-shadow: none !important; }
+  .leaflet-control-zoom a { background: var(--bg) !important; color: var(--text) !important; border-radius: 0 !important; border-bottom-color: var(--text) !important; }
+  .leaflet-control-attribution { background: rgba(236,230,214,.9) !important; color: var(--muted) !important; font: 400 10.5px var(--mono) !important; }
+  .leaflet-control-attribution a { color: var(--text) !important; }
+  /* tiles are the standard OSM map, desaturated and warmed so the roads read as ink on paper and the cars stand out */
+  #map .leaflet-tile-pane { filter: grayscale(1) sepia(.35) contrast(.92) brightness(1.04); }
+  .ticket { padding: 9px 12px; margin-top: 6px; border-left: 3px solid var(--fault); background: var(--panel-2); }
   .ticket.high { border-left-color: var(--attack); } .ticket.low { border-left-color: var(--degraded); }
   .ticket .top { display: flex; justify-content: space-between; gap: 8px; }
-  .ticket .car { font-weight: 600; } .ticket .meta { color: var(--muted); font-size: 12px; }
-  .ticket .reasons { color: var(--text); font-size: 12.5px; margin-top: 2px; }
-  table.audit { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 6px; }
-  table.audit td, table.audit th { padding: 2px 4px; border-bottom: 1px solid var(--line); text-align: left; }
-  table.audit th { color: var(--muted); font-weight: 500; }
+  .ticket .car { font: 600 15px var(--cond); } .ticket .meta { color: var(--muted); font: 400 11.5px var(--mono); }
+  .ticket .reasons { color: var(--text); font-size: 13.5px; margin-top: 2px; }
+  table.audit { width: 100%; border-collapse: collapse; font: 400 12px var(--mono); margin-top: 6px; }
+  table.audit td, table.audit th { padding: 3px 4px; border-bottom: 1px solid var(--line); text-align: left; }
+  table.audit th { color: var(--muted); font: 600 11px var(--cond); text-transform: uppercase; letter-spacing: .8px; }
   .band-agrees { color: var(--ok); } .band-evidence { color: var(--fault); } .band-far { color: var(--attack); font-weight: 600; }
   .band-skipped, .band-n\/a { color: var(--muted); }
   .conn.warn .dot { background: var(--fault) !important; }
-  @media (max-width: 900px) { main { grid-template-columns: 1fr; height: auto; } #map { height: 55vh; } aside { border-left: 0; } }
+  @media (max-width: 1250px) { header { grid-template-columns: 1fr auto; } .counters { grid-column: 1 / -1; justify-content: flex-start; } .counter:first-child { padding-left: 0; } }
+  @media (max-width: 900px) { body { display: block; } main { grid-template-columns: 1fr; } #map { height: 55vh; } aside { border-left: 0; padding: 0 16px 24px; } header { padding: 14px 16px; } header h1 { font-size: 34px; } }
 </style>
 </head>
 <body>
 <header>
-  <h1>ShadowCheck</h1>
-  <span class="sub">Live GPS-spoofing detection on Condense</span>
+  <div class="titleblock"><h1>ShadowCheck</h1><span class="sub">Live GPS-spoofing detection on Condense</span></div>
   <div class="counters">
     <div class="counter attack">Attacks<b id="c-attack">0</b></div>
     <div class="counter fault">Faults<b id="c-fault">0</b></div>
@@ -116,8 +135,8 @@
       <h2>Attack console</h2>
       <div class="console-box">
         <div class="qr" id="qr"></div>
-        <div class="empty">Scan to attack a car from your phone (PIN required), or <a id="console-link" href="console" target="_blank" rel="noopener">open the console</a>.
-          Try <b>pair</b>: two cars freeze at the same moment, one broken receiver and one spoofer.</div>
+        <div class="empty">Scan to attack a car from your phone, or <a id="console-link" href="console" target="_blank" rel="noopener">open the console</a>.
+          Try <b>pair</b>: two cars freeze at the same moment, one broken receiver and one spoofer. Everything resets by itself a few minutes after the last attack.</div>
       </div>
     </section>
     <section class="panel howto">
@@ -128,7 +147,7 @@
         <li>See it flagged here with the reasons, and how fast it was caught.</li>
         <li>Broken sensors go to Maintenance with a repair ticket, and are left out of the security checks so they can't fake an attack.</li>
         <li>Click a car to see its latest trip audit: distance, time, fuel, tyres and RPM between cell towers, and where it handed over versus where the fleet usually does.</li>
-        <li>The planned-trip car (V25) also shows the simulator's true track as a dashed white line. The detector never sees that line.</li>
+        <li>The planned-trip car (V25) also shows the simulator's true track as a dashed black line. The detector never sees that line.</li>
       </ol>
     </section>
     <section class="panel">
@@ -137,7 +156,7 @@
         <span style="--c: var(--fault)">Sensor fault</span><span style="--c: var(--attack)">Attack</span>
         <span style="--c: var(--jam)">Jamming</span><span style="--c: var(--dq)">Data quality</span>
       </div>
-      <div class="cleared">Map data © OpenStreetMap contributors · tiles © CARTO · Leaflet. Cell towers are synthetic. Measured on simulated data.</div>
+      <div class="cleared">Map data © OpenStreetMap contributors · Leaflet. Cell towers are synthetic. Measured on simulated data.</div>
     </section>
   </aside>
 </main>
@@ -145,7 +164,7 @@
 <script src="static/vendor/qrcode/qrcode.js"></script>
 <script>
 (() => {
-  const COLORS = { normal: "#3fb950", degraded: "#8b949e", fault: "#d29922", attack: "#f85149", dq: "#58a6ff", jam: "#bc8cff" };
+  const COLORS = { normal: "#2e6b4a", degraded: "#7a7566", fault: "#a8741a", attack: "#c8321c", dq: "#4a6274", jam: "#1f6f78" };
   // Plain-language names for the detector's signal codes (signals_triggered) and data-quality codes.
   const REASONS = {
     position_jump: "GPS jumped further than the wheels moved",
@@ -207,8 +226,7 @@
   const map = L.map("map", { zoomControl: true }).setView([18.52, 73.86], 11);
   const OSM_ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
   const TILES = [
-    { url: "https://{s}.basemap.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", opts: { subdomains: "abcd", attribution: OSM_ATTR + ' &copy; <a href="https://carto.com/attributions">CARTO</a>' }, darken: false },
-    { url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png", opts: { attribution: OSM_ATTR }, darken: true },
+    { url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png", opts: { attribution: OSM_ATTR, referrerPolicy: "strict-origin-when-cross-origin" }, darken: false },
   ];
   let tileIdx = 0, tileLayer = null, tileErrors = 0, tileLoads = 0;
   function useTiles(i) {
@@ -263,7 +281,7 @@
     const c = carCat(vid), color = COLORS[c];
     let m = markers.get(vid);
     if (!m) {
-      m = L.circleMarker([v.lat, v.lon], { radius: 7, weight: 2, color: "#0f1216", fillOpacity: 1 }).addTo(map);
+      m = L.circleMarker([v.lat, v.lon], { radius: 7, weight: 2, color: "#ece6d6", fillOpacity: 1 }).addTo(map);
       m.bindTooltip(tip(vid), { direction: "top", offset: [0, -6] });
       m.on("click", () => select(vid));
       markers.set(vid, m);
@@ -491,9 +509,9 @@
       if (!h || !h.spot) continue;
       ls.push(L.circle([h.spot.lat, h.spot.lon], { radius: 60, color: COLORS.normal, weight: 2, fill: false })
         .bindTooltip(tip(`fleet handover spot ${sg.from_cell || ""} → ${sg.to_cell || ""}`)));
-      if (h.gps) ls.push(L.circleMarker([h.gps.lat, h.gps.lon], { radius: 4, color: "#fff", fillColor: "#fff", fillOpacity: 1 })
+      if (h.gps) ls.push(L.circleMarker([h.gps.lat, h.gps.lon], { radius: 4, color: "#17150f", fillColor: "#17150f", fillOpacity: 1 })
         .bindTooltip(tip(`${vid} GPS at this handover (${h.band || ""})`)));
-      if (h.gps) ls.push(L.polyline([[h.spot.lat, h.spot.lon], [h.gps.lat, h.gps.lon]], { color: "#fff", weight: 1, dashArray: "2 4" }));
+      if (h.gps) ls.push(L.polyline([[h.spot.lat, h.spot.lon], [h.gps.lat, h.gps.lon]], { color: "#17150f", weight: 1, dashArray: "2 4" }));
     }
     for (const p of a.tri_points || []) {
       if (!p.gps || !p.cells) continue;
@@ -507,7 +525,7 @@
     const pts = truth.get(vid) || [];
     let l = truthLines.get(vid);
     if (!l) {
-      l = L.polyline([], { color: "#ffffff", weight: 2, dashArray: "5 6", opacity: 0.85 })
+      l = L.polyline([], { color: "#17150f", weight: 2, dashArray: "5 6", opacity: 0.85 })
         .bindTooltip(tip(`${vid}: simulator ground truth (the detector never sees this)`), { sticky: true }).addTo(map);
       truthLines.set(vid, l);
     }
@@ -564,7 +582,7 @@
     const panel = document.getElementById("console-panel");
     panel.style.display = enabled ? "block" : "none";
     if (!enabled || document.getElementById("qr").childElementCount) return;
-    const url = `${location.origin}${base}console`;   // the console has its own PIN; no viewer token in the QR
+    const url = `${location.origin}${base}console`;   // no viewer token in the QR
     document.getElementById("console-link").href = url;
     try {
       const qr = qrcode(0, "M"); qr.addData(url); qr.make();

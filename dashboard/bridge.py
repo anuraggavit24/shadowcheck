@@ -6,8 +6,8 @@ a WebSocket. Serves the dashboard page and the phone attack console.
 
 - Kafka credentials stay on this server; the browser never sees them.
 - The WebSocket is read-only: anything a browser sends is ignored.
-- The attack console (/console) only works when CONSOLE_PIN is set. Commands are allow-listed,
-  rate-limited per client, and wrong PINs lock the client out for a while. Accepted commands are
+- The attack console (/console) needs no PIN. Commands are allow-listed,
+  rate-limited per client, and cleared automatically after AUTO_RESET_S. Accepted commands are
   published to CONTROL_TOPIC, which the fleet simulator reads.
 - Every incoming message goes through normalize(), which reads ShadowCheck's message types.
 
@@ -59,7 +59,10 @@ CONTROL_TOPIC = os.environ.get("CONTROL_TOPIC", "")
 # Condense requires the team-sentinel_ prefix on consumer groups.
 GROUP_ID = os.environ.get("KAFKA_GROUP_ID") or f"team-sentinel_shadowcheck-dashboard-{uuid.uuid4().hex[:8]}"
 DEMO_FEED = os.environ.get("DEMO_FEED", "0") == "1"
-CONSOLE_PIN = os.environ.get("CONSOLE_PIN", "")
+# The attack console is always on and needs no PIN. Commands are allow-listed and rate-limited, and everything
+# is cleared automatically AUTO_RESET_S seconds after the last attack command.
+CONSOLE_ON = True
+AUTO_RESET_S = int(os.environ.get("AUTO_RESET_S", "180"))     # 0 turns the auto-reset off
 TRAIL_POINTS = int(os.environ.get("TRAIL_POINTS", "90"))
 RECENT_CLEARED = int(os.environ.get("RECENT_CLEARED", "30"))
 RECENT_EVENTS = int(os.environ.get("RECENT_EVENTS", "30"))
@@ -341,7 +344,7 @@ class Hub:
         self.kafka_status = "not started"
 
     def snapshot(self) -> dict:
-        return {"type": "snapshot", "demo": DEMO_FEED, "console": bool(CONSOLE_PIN),
+        return {"type": "snapshot", "demo": DEMO_FEED, "console": CONSOLE_ON,
                 "vehicles": list(self.vehicles.values()),
                 "trails": {k: list(v) for k, v in self.trails.items()},
                 "alerts": list(self.active.values()), "cleared": list(self.cleared),
@@ -609,11 +612,7 @@ COMMANDS = {
 }
 TRIP_KINDS = COMMANDS["attack"] | {"none"}
 RATE_PER_MIN = int(os.environ.get("CONSOLE_RATE_PER_MIN", "12"))
-PIN_MAX_LEN = 128
 MAX_TRACKED_CLIENTS = 10_000
-PIN_FAILS_MAX = 5           # per client
-PIN_FAILS_GLOBAL = 30       # from everyone together: stops guessing with rotating addresses
-PIN_LOCK_S = 600
 
 
 def parse_command(text: str) -> Optional[str]:
@@ -647,8 +646,8 @@ class Console:
         self.producer = None
         self.lock = threading.Lock()
         self.hits: dict[str, deque] = {}
-        self.fails: dict[str, deque] = {}
         self.sent = 0
+        self.last_attack = 0.0                          # when the last non-clear command was delivered
 
     def client(self, request: Request) -> str:
         # the ingress proxy APPENDS the real client address; earlier entries are client-supplied.
@@ -661,19 +660,6 @@ class Console:
         if len(d) > MAX_TRACKED_CLIENTS:              # rotating addresses must not grow memory forever
             for key in list(d)[: len(d) - MAX_TRACKED_CLIENTS]:
                 d.pop(key, None)
-
-    def locked(self, who: str, now: float) -> bool:
-        total = 0
-        for key in list(self.fails):
-            q = self.fails[key]
-            while q and now - q[0] > PIN_LOCK_S:
-                q.popleft()
-            if not q:
-                del self.fails[key]
-            else:
-                total += len(q)
-        q = self.fails.get(who)
-        return total >= PIN_FAILS_GLOBAL or (bool(q) and len(q) >= PIN_FAILS_MAX)
 
     def rate_ok(self, who: str, now: float) -> bool:
         self._bound(self.hits)
@@ -734,11 +720,29 @@ async def _status_loop() -> None:
             pass
 
 
+async def _auto_reset_loop() -> None:
+    """Public demo: a few minutes after the last attack command, clear every attack and fault so the next
+    visitor starts from a clean fleet."""
+    loop = asyncio.get_running_loop()
+    while True:
+        await asyncio.sleep(5)
+        t = console.last_attack
+        if AUTO_RESET_S > 0 and t and time.time() - t >= AUTO_RESET_S:
+            console.last_attack = 0.0
+            try:
+                published, status = await loop.run_in_executor(None, console.publish, "clear all")
+                hub.launched.clear()
+                log.info("auto-reset: clear all -> %s", status if published else "not delivered: " + status)
+            except Exception as exc:  # noqa: BLE001
+                log.warning("auto-reset failed: %s", exc)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     hub.loop = asyncio.get_running_loop()
     hub.queue = asyncio.Queue(maxsize=10000)
     asyncio.create_task(_pump())
+    asyncio.create_task(_auto_reset_loop())
     asyncio.create_task(_status_loop())
     if DEMO_FEED:
         threading.Thread(target=demo_thread, args=(_stop,), daemon=True).start()
@@ -747,8 +751,6 @@ async def lifespan(_app: FastAPI):
     else:
         hub.kafka_status = "KAFKA_BOOTSTRAP not set"
         log.warning(hub.kafka_status)
-    if CONSOLE_PIN and len(CONSOLE_PIN) < 6:
-        log.warning("CONSOLE_PIN is shorter than 6 characters: use a longer one")
     yield
     _stop.set()
 
@@ -768,7 +770,7 @@ SECURITY_HEADERS = {
     "X-Frame-Options": "DENY",
     "Referrer-Policy": "no-referrer",
     # map tiles come from CARTO / OSM; everything else is served from here
-    "Content-Security-Policy": ("default-src 'self'; img-src 'self' data: https://*.basemap.cartocdn.com "
+    "Content-Security-Policy": ("default-src 'self'; img-src 'self' data: https://*.basemaps.cartocdn.com "
                                 "https://tile.openstreetmap.org; style-src 'self' 'unsafe-inline'; "
                                 "script-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss:; "
                                 "frame-ancestors 'none'"),
@@ -810,10 +812,6 @@ async def console_page() -> FileResponse:
 async def command(request: Request) -> JSONResponse:
     now = time.time()
     who = console.client(request)
-    if not CONSOLE_PIN:
-        return JSONResponse({"ok": False, "error": "console disabled (no CONSOLE_PIN set)"}, status_code=403)
-    if console.locked(who, now):
-        return JSONResponse({"ok": False, "error": "too many wrong PINs - try again later"}, status_code=429)
     if not console.rate_ok(who, now):
         return JSONResponse({"ok": False, "error": "slow down - too many commands"}, status_code=429)
     try:
@@ -822,16 +820,6 @@ async def command(request: Request) -> JSONResponse:
         return JSONResponse({"ok": False, "error": "bad request"}, status_code=400)
     if not isinstance(body, dict):
         return JSONResponse({"ok": False, "error": "bad request"}, status_code=400)
-    pin = body.get("pin") if isinstance(body.get("pin"), str) else ""
-    # full-length, constant-time comparison of digests (the old code compared only the first 64 bytes,
-    # so for a PIN longer than 64 characters the rest was never checked)
-    ok_pin = len(pin) <= PIN_MAX_LEN and hmac.compare_digest(
-        hashlib.sha256(pin.encode("utf-8", "replace")).digest(),
-        hashlib.sha256(CONSOLE_PIN.encode("utf-8", "replace")).digest())
-    if not ok_pin:
-        console._bound(console.fails)
-        console.fails.setdefault(who, deque()).append(now)
-        return JSONResponse({"ok": False, "error": "wrong PIN"}, status_code=401)
     cmd = parse_command(body.get("command"))
     if cmd is None:
         return JSONResponse({"ok": False, "error": "command not allowed"}, status_code=400)
@@ -849,6 +837,10 @@ async def command(request: Request) -> JSONResponse:
             hub.launched[v] = (now, cmd)               # "caught in N s" only counts commands really sent
     if published and parts[0] == "trip":
         hub.launched["V25"] = (now, cmd)
+    if published and parts[0] != "clear":
+        console.last_attack = now                       # starts the auto-reset countdown
+    elif published and cmd == "clear all":
+        console.last_attack = 0.0
     log.info("console: %s -> %s", cmd, status)
     return JSONResponse({"ok": published, "accepted": True, "published": published, "command": cmd,
                          "status": status}, status_code=200 if published else 503)
@@ -862,7 +854,7 @@ async def health() -> JSONResponse:
                          "received": hub.received, "rejected": hub.rejected, "ignored": hub.ignored,
                          "vehicles": len(hub.vehicles), "activeAlerts": len(hub.active),
                          "incidents": len(hub.incidents), "viewers": len(hub.clients),
-                         "console": bool(CONSOLE_PIN), "commandsSent": console.sent})
+                         "console": CONSOLE_ON, "autoResetS": AUTO_RESET_S, "commandsSent": console.sent})
 
 
 def _origin_ok(ws: WebSocket) -> bool:
