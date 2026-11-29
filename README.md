@@ -26,7 +26,7 @@ delivery proof) can use positions it can trust**.
 ## The pipeline on Condense
 
 ```
- attack console (phone, PIN) ──► control topic ──┐
+ attack console (phone) ──►      control topic ──┐
                                                   ▼
  fleet simulator (24 cars, 4 real Pune routes) ──► telemetry ──► DETECTOR ──► alerts topic ──► DASHBOARD
                          ▲                                        │   ▲            │   ▲       (map, panels,
@@ -140,7 +140,7 @@ under suspicion is flagged); input is committed only after outputs are delivered
 
 ## Demo: the attack console
 
-Open the dashboard, scan the QR code (or open `/console`), enter the PIN:
+Open the dashboard, scan the QR code (or open `/console`). No PIN. Everything is cleared automatically 3 minutes after the last attack (`AUTO_RESET_S`):
 
 | Button | What you'll see |
 |---|---|
@@ -154,9 +154,9 @@ Open the dashboard, scan the QR code (or open `/console`), enter the PIN:
 | **Attack the car's own sensors** | forged at the source (valid signatures): caught by physics or flagged as a broken sensor; "after signing" is caught in 1 s |
 | Audit this car now | a trip audit card in the car's detail panel, with handover spots and three-tower fixes on the map |
 
-Console safety: off unless `CONSOLE_PIN` is set; allow-listed commands only; rate-limited; 5 wrong PINs
-lock a client, 30 wrong PINs from anyone lock the console for 10 minutes; the full PIN is compared
-(constant time); the console only says "delivered" once the broker has confirmed the command.
+Console safety: allow-listed commands only; rate-limited (12 per minute per client); automatic `clear all` after
+`AUTO_RESET_S` seconds (default 180) with no new attack; the console only says "delivered" once the broker has
+confirmed the command. There is no PIN, so turn the console off (stop the dashboard app) after judging.
 
 ---
 
@@ -165,10 +165,10 @@ lock a client, 30 wrong PINs from anyone lock the console for 10 minutes; the fu
 All numbers below were produced by the scripts named, on simulated data; logs are in `reports/`.
 
 **Evaluation** (`tools/eval_detector.py`, seeds 7 and 11, ~54 injected events each: attacks, regional,
-freeze, clock, receiver faults, tyre and fuel leaks, bad data): **100% detected, 0 false alerts of any label.**
+freeze, clock, receiver faults, tyre and fuel leaks, bad data): **100% detected, 0 false alerts of any label (simulated fleet).**
 
 **Clean fleet, complete detector** (`tools/clean_stress.py` 192 vehicle-hours, plus `tools/clean_long.py`
-144 vehicle-hours with signatures, challenges, trip audits and maintenance all on): **0 false attack
+144 vehicle-hours with signatures, challenges, trip audits and maintenance all on, simulated fleet): **0 false attack
 labels, 0 false repair tickets**; 4 false `sensor_fault` episodes in 336 vehicle-hours, all `dr_residual`
 in urban multipath.
 
@@ -254,8 +254,12 @@ calibration, not a held-out result.
   red team: flagged on 12/12 cars, but as an attack on only 1/12). Only outside evidence can help then:
   other cars (correlator), roadside or network-side measurements. In real cars the keys must live in
   secure hardware (HSM / SHE); here one shared `SENSOR_KEY_SECRET` stands in for that.
-- **Measured false positives.** 0 false attack labels in 336 clean vehicle-hours, but 4 false
+- **Measured false positives (simulated fleet).** 0 false attack labels in 336 clean vehicle-hours, but 4 false
   maintenance alerts (dead-reckoning residual in urban multipath): about 1 per 84 vehicle-hours.
+- **Measured false positives (real driving).** On two comma2k19 chunks (about 6.7 vehicle-hours) the detector raises
+  about 9 to 10 false `sensor_fault` episodes per vehicle-hour (chunk 1: 10.07, chunk 3: 9.12), almost all from the
+  dead-reckoning residual check (heading drift on real roads, which the simulator does not reproduce). Next step: a
+  heading-drift correction, validated on held-out real chunks. Reports: `reports/realdata/`.
 - **Dashboard access.** For the hackathon the dashboard is public (simulated cars only). Before real
   vehicles: set `VIEW_TOKEN` (page and WebSocket refuse viewers without it), keep `TRUST_PROXY=1` only
   behind a proxy that appends `X-Forwarded-For`, and put real SSO in front; a shared token is not
@@ -289,7 +293,7 @@ python tools\replay_real.py data\real\oligeri.jsonl --mode inject --trials 26
 python simulator\shadowcheck_sim.py --world data\world          # type: attack V07 jump
 python transforms\detector\main.py
 python transforms\correlator\main.py
-cd dashboard; $env:CONSOLE_PIN="your-pin"; uvicorn bridge:app --port 8080
+cd dashboard; uvicorn bridge:app --port 8080
 ```
 
 ## Deploy on Condense
@@ -299,7 +303,7 @@ cd dashboard; $env:CONSOLE_PIN="your-pin"; uvicorn bridge:app --port 8080
 2. Applications → create from this GitHub repo → publish (simulator: Input Connector; detector and
    correlator: Transform; dashboard: with **Expose HTTP(s)** on port 8080).
 3. Deploy each with its ENV file from `deploy/` (`shadowcheck_<app>_envs.json`), entering the Kafka
-   password, the console PIN and `SENSOR_KEY_SECRET` (same value for simulator and detector) in
+   password and `SENSOR_KEY_SECRET` (same value for simulator and detector) in
    Condense only, as Password-type variables. The detector's file sets `RUN_CORRELATOR=true`, so three apps
    are enough (simulator, detector, dashboard). Set it to `false` only if you deploy the correlator as a 4th app. Optional: `VIEW_TOKEN` on the dashboard to require
    `?token=...` for viewers.
